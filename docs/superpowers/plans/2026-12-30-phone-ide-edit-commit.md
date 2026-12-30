@@ -39,6 +39,7 @@
 | `src/github/client.ts` | API 요청, 오류 분류, 레포/브랜치/파일 읽기 |
 | `src/github/commit.ts` | 커밋과 PR 만들기 |
 | `src/store/db.ts` | 토큰, 작업 공간, 초안 저장 |
+| `src/store/session.ts` | 저장과 커밋 뒤 정리를 한 줄로 세워, 늦게 온 저장이 예전 브랜치에 적히지 않게 함 |
 | `src/editor/Editor.tsx`, `KeyBar.tsx`, `autosave.ts` | 편집기, 기호줄, 자동 저장 |
 | `src/screens/Connect.tsx`, `RepoPicker.tsx`, `Workspace.tsx`, `Changes.tsx` | 화면 |
 | `src/App.tsx` | 화면 전환, 토큰 만료 처리 |
@@ -119,7 +120,7 @@ refPath(branch: string): string   // 'feat/a#b' → 'heads/feat/a%23b'
 
 ### Task 3: 폰에 저장
 
-**Files:** Create `src/store/db.ts` · Test `src/store/db.test.ts`
+**Files:** Create `src/store/db.ts`, `src/store/session.ts` · Test `src/store/db.test.ts`, `src/store/session.test.ts`
 
 **Interfaces — Consumes:** `Tree` (Task 2). **Produces:**
 ```ts
@@ -132,6 +133,17 @@ getLastWorkspace(): Promise<SavedWorkspace | null>    // 마지막으로 저장�
 putDraft(d: Draft): Promise<void>                     // text === baseText면 삭제
 listDrafts(repo: string, branch: string): Promise<Draft[]>   // 경로순
 settleCommit(committed: Draft[], next: SavedWorkspace): Promise<void>
+deleteDraft(repo: string, branch: string, path: string): Promise<void>   // 새 파일을 버릴 때도 쓴다
+
+// session.ts: save, discard, settle은 부른 순서대로 하나씩 실행된다
+interface DraftSession {
+  workspace(): SavedWorkspace
+  open(file: { path: string; mode: string; baseText: string | null }): void  // 연 파일의 기준 내용을 기억한다
+  save(path: string, text: string): Promise<void>      // 실행되는 순간의 브랜치와 기준 내용으로 putDraft
+  discard(path: string): Promise<void>                 // 실행되는 순간의 브랜치에서 deleteDraft
+  settle(committed: Draft[], next: SavedWorkspace): Promise<void>  // settleCommit 뒤 작업 공간과 기준 내용을 바꾼다
+}
+createDraftSession(workspace: SavedWorkspace): DraftSession
 ```
 
 - [ ] **Step 1:** 실패하는 테스트를 쓴다.
@@ -165,6 +177,20 @@ test('로그아웃해도 초안은 남는다', async () => {
 - [ ] **Step 2:** `npx vitest run src/store` → FAIL.
 - [ ] **Step 3:** `idb`로 구현한다. 초안 키는 `[repo, branch, path]`. `settleCommit`은 초안과 작업 공간을 트랜잭션 하나로 바꾼다.
 - [ ] **Step 4:** 같은 명령 PASS. 커밋 `feat: 토큰과 초안 저장`.
+- [ ] **Step 5:** `session.test.ts`에 실패하는 테스트를 쓴다. `d`와 `next`는 위와 같고, 시작 작업 공간은 `main` 브랜치다.
+```ts
+test('정리하는 사이에 온 저장은 새 브랜치에 적힌다', async () => {
+  const s = createDraftSession(main)
+  s.open({ path: 'A.java', mode: '100644', baseText: 'a' })
+  await s.save('A.java', 'b')
+  await Promise.all([s.settle([d], next), s.save('A.java', 'bc')])
+  expect(await listDrafts('me/app', 'main')).toEqual([])
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([{ ...d, branch: 'phone/x', baseText: 'b', text: 'bc' }])
+  expect(s.workspace()).toEqual(next)
+})
+```
+  그리고: `정리 뒤 커밋한 내용 그대로 저장하면 초안이 없다`, `앞선 저장이 실패해도 다음 저장은 된다`, `정리에 실패하면 작업 공간과 기준 내용이 그대로다`, `새 파일을 버리면 초안이 사라진다`, `열지 않은 파일을 저장하면 오류를 낸다`.
+- [ ] **Step 6:** 구현하고 `npx vitest run src/store` PASS. 커밋 `feat: 저장과 커밋 정리를 순서대로`.
 
 ### Task 4: 커밋과 PR
 
@@ -222,7 +248,7 @@ createAutosave(save: (text: string) => Promise<void>, delayMs?: number /* 800 */
 
 **Files:** Create `src/screens/Connect.tsx`, `src/screens/RepoPicker.tsx`, `src/screens/Workspace.tsx`, `src/App.tsx`, `src/styles.css` · Modify `src/main.tsx`, `index.html` · Test `src/App.test.tsx`
 
-**Interfaces — Consumes:** Task 2, 3, 5의 함수. **Produces:**
+**Interfaces — Consumes:** Task 2, 3, 5의 함수. 편집 내용은 `putDraft`가 아니라 `DraftSession.save`로 저장한다. **Produces:**
 ```ts
 App(props: { makeGitHub?: (token: string) => GitHub })
 openWorkspace(gh: GitHub, repo: Repo, branch: string): Promise<SavedWorkspace>  // Workspace.tsx
@@ -231,9 +257,13 @@ newPathError(path: string, existing: string[]): string | null                   
 
 - [ ] **Step 1:** 가짜 `GitHub`를 넣어 실패하는 테스트를 쓴다.
   - `토큰 입력 → 레포 → 브랜치 → 파일 → 편집`까지 이어지고, 고친 파일에 `●`가 붙는다.
+  - `토큰 다듬기`: 앞뒤 공백은 지운다. 보이는 ASCII가 아닌 글자가 섞이면 요청 없이 아래와 같은 안내를 보여준다.
   - `잘못된 토큰은 저장하지 않는다`: `listRepos`가 `AuthError`면 `토큰이 맞지 않거나 만료됐어요`를 보여준다.
   - `다시 열면 이어서 쓴다`: 초안이 있는 상태로 `App`을 새로 그리면 마지막 작업 공간과 고친 내용이 보인다. `gh`가 `NetworkError`를 던져도 같다.
-  - `초안이 있으면 headSha를 고정한다`: 원격이 `c9`로 바뀌어도 `openWorkspace`는 저장된 `c1`을 돌려준다. 초안이 없으면 `c9`.
+  - `저장 실패를 알린다`: 저장이 실패하면 `폰에 저장하지 못했어요. 이 화면을 닫지 마세요`가 보이고, 다음 저장이 성공하면 사라진다.
+  - `깃허브 오류`: `ApiError`면 `깃허브 요청에 실패했어요 (403)`처럼 상태 번호를, `NetworkError`면 `인터넷에 연결할 수 없어요`를 보여주고, 둘 다 다시 시도 버튼이 있다. 그 밖의 오류는 `문제가 생겼어요`.
+  - `저장 공간 유지 요청`: 연결되면 `navigator.storage.persist`를 한 번 부르고, 없는 브라우저에서도 동작한다.
+  - `초안이 있으면 headSha를 고정한다`: 원격이 `c9`로 바뀌어도 `openWorkspace`는 저장된 `c1`을 돌려준다. 초안이 없으면 `c9`, 초안 없이 `NetworkError`면 저장된 작업 공간.
   - `편집 중 토큰이 만료돼도 초안이 남는다`: `AuthError` 뒤 새 토큰을 넣으면 같은 파일과 내용으로 돌아온다.
   - `바이너리와 큰 파일`: 각각 `편집할 수 없는 파일이에요`, `1MB가 넘어 열 수 없어요`.
   - `truncated`면 `파일이 너무 많아 일부만 보여요`.
@@ -249,9 +279,9 @@ newPathError(path: string, existing: string[]): string | null                   
 
 **Files:** Create `src/screens/Changes.tsx` · Modify `src/screens/Workspace.tsx`, `src/App.tsx` · Test `src/screens/Changes.test.tsx`
 
-**Interfaces — Consumes:** `commitDrafts`, `createPullRequest`, `suggestBranch`, `listDrafts`, `putDraft`, `settleCommit`. **Produces:**
+**Interfaces — Consumes:** `commitDrafts`, `createPullRequest`, `suggestBranch`, `listDrafts`, `DraftSession`. **Produces:**
 ```ts
-Changes(props: { gh: GitHub; workspace: SavedWorkspace; onCommitted(next: SavedWorkspace): void; onBack(): void })
+Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorkspace): void; onBack(): void })
 ```
 
 - [ ] **Step 1:** 실패하는 테스트를 쓴다.
@@ -261,11 +291,12 @@ Changes(props: { gh: GitHub; workspace: SavedWorkspace; onCommitted(next: SavedW
   - `메시지가 비면 커밋 버튼이 꺼진다`.
   - `두 번 눌러도 한 번만`: 연달아 클릭해도 `commitDrafts`에 해당하는 commit 요청이 1번.
   - `충돌`: `ConflictError`면 `그사이 브랜치가 바뀌었어요. 새 브랜치에 커밋해 주세요`를 보여주고 새 브랜치를 선택해 둔다. 초안은 그대로다.
+  - `이미 있는 브랜치`: `BranchExistsError`거나 그 이름으로 폰에 남은 초안이 있으면 `이미 있는 브랜치예요. 다른 이름을 써 주세요`. 폰에 남은 초안 때문이면 요청을 보내지 않는다. 브랜치 이름의 앞뒤 공백은 지운다.
   - `인터넷 끊김`: `커밋하지 못했어요. 코드는 폰에 남아 있어요`와 다시 시도 버튼.
   - `되돌리기`: 확인을 거친 뒤 그 파일의 초안만 지운다.
-  - `PR`: 새 브랜치에 커밋한 뒤 `PR 만들기`를 누르면 `base`가 `defaultBranch`이고, 완료 뒤 PR 링크가 보인다.
+  - `PR`: 기본 브랜치가 아닌 곳에 커밋한 뒤 `PR 만들기`를 누르면 `base`가 `defaultBranch`이고, 완료 뒤 PR 링크가 보인다.
 - [ ] **Step 2:** `npx vitest run src/screens` → FAIL.
-- [ ] **Step 3:** `diff`의 `structuredPatch`(앞뒤 3줄)로 구현한다. 커밋에 성공하면 `settleCommit` → `onCommitted` 순서로 부르고, 열린 편집기는 옮겨진 초안이 있으면 그 내용을 이어서 쓴다.
+- [ ] **Step 3:** `diff`의 `structuredPatch`(앞뒤 3줄)로 구현한다. 커밋에 성공하면 `session.settle` → `onCommitted` 순서로 부르고, 되돌리기는 `session.discard`를 쓴다. 열린 편집기는 옮겨진 초안이 있으면 그 내용을 이어서 쓰고, 되돌린 파일이면 원래 내용으로 바뀐다. 올리는 동안에는 되돌리기를 끈다.
 - [ ] **Step 4:** `npm test` 전체 PASS. 커밋 `feat: 변경 확인과 커밋`.
 
 ### Task 8: 홈 화면 설치와 실제 확인
