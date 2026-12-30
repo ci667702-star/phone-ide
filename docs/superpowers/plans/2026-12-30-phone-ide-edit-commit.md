@@ -135,10 +135,12 @@ listDrafts(repo: string, branch: string): Promise<Draft[]>   // 경로순
 settleCommit(committed: Draft[], next: SavedWorkspace): Promise<void>
 deleteDraft(repo: string, branch: string, path: string): Promise<void>   // 새 파일을 버릴 때도 쓴다
 
-// session.ts: save, discard, settle은 부른 순서대로 하나씩 실행된다
+// session.ts: save, discard, settle, drafts는 부른 순서대로 하나씩 실행된다
 interface DraftSession {
   workspace(): SavedWorkspace
-  open(file: { path: string; mode: string; baseText: string | null }): void  // 연 파일의 기준 내용을 기억한다
+  // 연 파일의 기준 내용을 기억한다. readFrom은 그 내용을 읽을 때의 workspace()이고, 그사이 커밋이 정리됐으면 아무것도 하지 않고 false
+  open(file: { path: string; mode: string; baseText: string | null }, readFrom: SavedWorkspace): boolean
+  drafts(): Promise<Draft[]>                           // 앞서 부른 저장까지 반영된 지금 브랜치의 초안
   save(path: string, text: string): Promise<void>      // 실행되는 순간의 브랜치와 기준 내용으로 putDraft
   discard(path: string): Promise<void>                 // 실행되는 순간의 브랜치에서 deleteDraft
   settle(committed: Draft[], next: SavedWorkspace): Promise<void>  // settleCommit 뒤 작업 공간과 기준 내용을 바꾼다
@@ -181,7 +183,7 @@ test('로그아웃해도 초안은 남는다', async () => {
 ```ts
 test('정리하는 사이에 온 저장은 새 브랜치에 적힌다', async () => {
   const s = createDraftSession(main)
-  s.open({ path: 'A.java', mode: '100644', baseText: 'a' })
+  s.open({ path: 'A.java', mode: '100644', baseText: 'a' }, main)
   await s.save('A.java', 'b')
   await Promise.all([s.settle([d], next), s.save('A.java', 'bc')])
   expect(await listDrafts('me/app', 'main')).toEqual([])
@@ -189,8 +191,8 @@ test('정리하는 사이에 온 저장은 새 브랜치에 적힌다', async ()
   expect(s.workspace()).toEqual(next)
 })
 ```
-  그리고: `정리 뒤 커밋한 내용 그대로 저장하면 초안이 없다`, `앞선 저장이 실패해도 다음 저장은 된다`, `정리에 실패하면 작업 공간과 기준 내용이 그대로다`, `새 파일을 버리면 초안이 사라진다`, `열지 않은 파일을 저장하면 오류를 낸다`.
-- [ ] **Step 6:** 구현하고 `npx vitest run src/store` PASS. 커밋 `feat: 저장과 커밋 정리를 순서대로`.
+  그리고: `정리 뒤 커밋한 내용 그대로 저장하면 초안이 없다`, `앞선 저장이 실패해도 다음 저장은 된다`, `정리에 실패하면 작업 공간과 기준 내용이 그대로다`, `새 파일을 버리면 초안이 사라진다`, `열지 않은 파일을 저장하면 오류를 낸다`, `정리 전에 읽은 내용으로는 열 수 없다`, `drafts는 기다리지 않은 저장까지 담는다`.
+- [ ] **Step 6:** 구현하고 `npx vitest run src/store` PASS. `putDraft`와 `deleteDraft`는 요청한 바로 뒤 `tx.commit()`을 불러, 새로고침으로 화면이 사라져도 저장이 끝나게 한다. 커밋 `feat: 저장과 커밋 정리를 순서대로`.
 
 ### Task 4: 커밋과 PR
 
@@ -248,7 +250,7 @@ createAutosave(save: (text: string) => Promise<void>, delayMs?: number /* 800 */
 
 **Files:** Create `src/screens/Connect.tsx`, `src/screens/RepoPicker.tsx`, `src/screens/Workspace.tsx`, `src/App.tsx`, `src/styles.css` · Modify `src/main.tsx`, `index.html` · Test `src/App.test.tsx`
 
-**Interfaces — Consumes:** Task 2, 3, 5의 함수. 편집 내용은 `putDraft`가 아니라 `DraftSession.save`로 저장한다. **Produces:**
+**Interfaces — Consumes:** Task 2, 3, 5의 함수. 초안은 `putDraft`, `listDrafts`가 아니라 `DraftSession`으로만 쓰고 읽는다. 파일은 `workspace()`를 먼저 받아 두고 읽은 뒤 `open`하며, `false`면 처음부터 다시 읽는다. **Produces:**
 ```ts
 App(props: { makeGitHub?: (token: string) => GitHub })
 openWorkspace(gh: GitHub, repo: Repo, branch: string): Promise<SavedWorkspace>  // Workspace.tsx
@@ -272,14 +274,14 @@ newPathError(path: string, existing: string[]): string | null                   
   - `빈 레포`(브랜치 0개)면 `아직 커밋이 없는 레포예요`.
 - [ ] **Step 2:** `npx vitest run src/App.test.tsx` → FAIL.
 - [ ] **Step 3:** 구현한다. 연결 화면에는 필요한 권한 두 가지, 레포를 골라서 허용하라는 안내, 짧은 만료일 안내, `https://github.com/settings/personal-access-tokens/new` 링크를 둔다. 입력칸은 `type="password"`. `☰`를 누르면 경로 검색이 되는 파일 목록이 열린다. 파일을 바꾸기 전에 `flush()`를 기다린다.
-- [ ] **Step 4:** 기호줄을 키보드 위에 붙인다. viewport 메타에 `interactive-widget=resizes-content`를 넣고, 아이폰은 `visualViewport`의 높이에 맞춘다.
+- [ ] **Step 4:** 기호줄을 키보드 위에 붙인다. viewport 메타에 `interactive-widget=resizes-content`를 넣고, 아이폰은 `visualViewport`의 높이에 맞춘다. 실수로 당겨서 새로고침되지 않게 `overscroll-behavior: none`을 준다.
 - [ ] **Step 5:** 같은 명령 PASS. `npm run dev`로 360x740 화면에서 가로 스크롤이 없는지 확인한다. 커밋 `feat: 레포를 열고 편집하기`.
 
 ### Task 7: 변경 확인, 커밋, PR
 
 **Files:** Create `src/screens/Changes.tsx` · Modify `src/screens/Workspace.tsx`, `src/App.tsx` · Test `src/screens/Changes.test.tsx`
 
-**Interfaces — Consumes:** `commitDrafts`, `createPullRequest`, `suggestBranch`, `listDrafts`, `DraftSession`. **Produces:**
+**Interfaces — Consumes:** `commitDrafts`, `createPullRequest`, `suggestBranch`, `DraftSession`, 새 브랜치 이름 확인에만 `listDrafts`. **Produces:**
 ```ts
 Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorkspace): void; onBack(): void })
 ```
@@ -287,6 +289,7 @@ Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorks
 - [ ] **Step 1:** 실패하는 테스트를 쓴다.
   - `바뀐 줄을 보여준다`: 추가는 `+`, 삭제는 `-`를 붙여 색 없이도 구분된다.
   - `새 파일`은 `새 파일` 표시와 함께 모든 줄이 `+`로 보이고, 빈 파일도 목록에 나온다. 되돌리면 파일이 목록에서 사라진다.
+  - `마지막 글자까지 커밋한다`: 쓰자마자 변경 화면을 열거나 커밋해도, 편집기의 `flush()`와 `session.drafts()`를 거쳐 방금 쓴 내용이 들어간다.
   - `기본은 새 브랜치`: 브랜치 칸에 `suggestBranch` 값이 있고, 현재 브랜치에 커밋하려면 직접 바꿔 골라야 한다.
   - `메시지가 비면 커밋 버튼이 꺼진다`.
   - `두 번 눌러도 한 번만`: 연달아 클릭해도 `commitDrafts`에 해당하는 commit 요청이 1번.
@@ -303,12 +306,12 @@ Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorks
 
 **Files:** Modify `vite.config.ts`, `index.html` · Create `public/icon-192.png`, `public/icon-512.png`, `README.md`
 
-- [ ] **Step 1:** `vite-plugin-pwa`를 `registerType: 'prompt'`로 넣는다. 편집 중에 저절로 새로고침되지 않게 하려는 것이다. 앱 파일만 캐시하고 `api.github.com` 응답은 캐시하지 않는다.
+- [ ] **Step 1:** `vite-plugin-pwa`를 `registerType: 'prompt'`로 넣는다. 편집 중에 저절로 새로고침되지 않게 하려는 것이다. 앱 파일만 캐시하고 `api.github.com` 응답은 캐시하지 않는다. 새 버전 안내를 누르면 `flush()`를 기다린 뒤 새로고침한다.
 - [ ] **Step 2:** 빌드할 때만 CSP를 넣는다: `default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'`.
 - [ ] **Step 3:** `npm test`와 `npm run build`가 통과하고, `npm run preview`에서 콘솔에 CSP 오류가 없으며, 네트워크를 끊고 새로고침해도 앱이 열린다.
 - [ ] **Step 4:** 사용자에게 HTTPS로 올릴 곳과 시험용 레포를 확인받는다. 확인 없이 배포하거나 실제 레포에 커밋하지 않는다.
 - [ ] **Step 5:** 사용자가 폰에서 직접 토큰을 넣고 확인한다.
-  - 두 파일을 고치고 새 파일 하나를 만든 뒤 앱을 완전히 껐다 켜도 내용이 남는다.
+  - 두 파일을 고치고 새 파일 하나를 만든 뒤 앱을 완전히 껐다 켜도 내용이 남는다. 쓰자마자 새로고침해도 남는다.
   - 새 브랜치에 커밋 하나로 올라가고, 깃허브에서 바뀐 줄이 고친 줄과 같다.
   - PR이 만들어진다.
   - 한글 입력이 끊기거나 중복되지 않고, 기호줄이 키보드 위에 보인다.
