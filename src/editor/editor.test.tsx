@@ -243,6 +243,40 @@ describe('언어', () => {
   })
 })
 
+describe('태그를 저절로 닫지 않는다', () => {
+  // 키보드로 친 글자가 거치는 길: inputHandler가 먼저 보고, 아무도 안 가져가면 그대로 넣는다
+  function typeKey(view: EditorView, text: string) {
+    const { from, to } = view.state.selection.main
+    const insert = () => view.state.update(view.state.replaceSelection(text), { userEvent: 'input.type' })
+    const handled = view.state.facet(EditorView.inputHandler).some((handle) => handle(view, from, to, text, insert))
+    if (!handled) view.dispatch(insert())
+  }
+
+  test.each([
+    ['a.html', '<div', '>'],
+    ['a.html', '<div><', '/'],
+    ['a.jsx', 'const a = <div', '>'],
+    ['a.jsx', 'const a = <div><', '/'],
+    ['a.tsx', 'const a = <div', '>'],
+    ['a.tsx', 'const a = <div><', '/'],
+  ])('%s: %s 뒤에 %s', (path, before, key) => {
+    const view = open(path, before)
+    view.dispatch({ selection: { anchor: before.length } })
+    typeKey(view, key)
+    expect(view.state.sliceDoc()).toBe(before + key)
+  })
+
+  test('HTML 안의 script와 style, JSX의 문법 강조는 그대로다', () => {
+    const tokens = (path: string, text: string, kind: string) =>
+      Array.from(open(path, text).contentDOM.querySelectorAll(`.tok-${kind}`), (e) => e.textContent)
+    const page = '<style>a { color: red }</style>\n<script>const x = 1</script>'
+    expect(tokens('a.html', page, 'keyword')).toContain('const')
+    expect(tokens('a.html', page, 'propertyName')).toContain('color')
+    expect(tokens('a.jsx', 'const a = <div />', 'keyword')).toContain('const')
+    expect(tokens('a.tsx', 'const a: number = <div />', 'typeName')).toContain('number')
+  })
+})
+
 describe('Editor', () => {
   function setup(props: { path?: string; text?: string; strict?: boolean } = {}) {
     let view: EditorView | null = null

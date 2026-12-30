@@ -2,7 +2,7 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { css } from '@codemirror/lang-css'
 import { html } from '@codemirror/lang-html'
 import { java } from '@codemirror/lang-java'
-import { javascript } from '@codemirror/lang-javascript'
+import { javascript, jsxLanguage, tsxLanguage } from '@codemirror/lang-javascript'
 import { bracketMatching, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { EditorState, type Extension } from '@codemirror/state'
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
@@ -26,15 +26,16 @@ function languageFor(path: string): Extension {
     case 'mjs':
     case 'cjs':
       return javascript()
+    // javascript({ jsx: true })와 html()은 태그를 저절로 닫아, 치지 않은 글자가 파일에 들어간다
     case 'jsx':
-      return javascript({ jsx: true })
+      return jsxLanguage
     case 'ts':
       return javascript({ typescript: true })
     case 'tsx':
-      return javascript({ jsx: true, typescript: true })
+      return tsxLanguage
     case 'html':
     case 'htm':
-      return html()
+      return html({ autoCloseTags: false })
     case 'css':
       return css()
     default:
