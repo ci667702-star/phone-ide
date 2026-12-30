@@ -3,7 +3,10 @@ const alive = new Set<() => Promise<void>>()
 
 /** 페이지의 모든 자동 저장을 지금 저장한다. 하나라도 실패하면 거절된다 */
 export async function flushAutosaves(): Promise<void> {
-  await Promise.all(Array.from(alive, (flush) => flush()))
+  // 하나가 실패해도 나머지가 아직 쓰는 중일 수 있어, 모두 끝난 뒤에 알린다
+  const results = await Promise.allSettled(Array.from(alive, (flush) => flush()))
+  const failure = results.find((result) => result.status === 'rejected')
+  if (failure) throw failure.reason
 }
 
 export function createAutosave(save: (text: string) => Promise<void>, delayMs = 800) {

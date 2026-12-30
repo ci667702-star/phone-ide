@@ -55,3 +55,23 @@ test('flushAutosaves: 끝낸 자동 저장은 저장이 끝난 뒤에는 다시 
   await flushAutosaves()
   expect(save).toHaveBeenCalledTimes(1)
 })
+
+test('flushAutosaves: 하나가 먼저 실패해도 나머지 저장이 끝난 뒤에 거절된다', async () => {
+  let finish = () => {}
+  const save = vi.fn(async (_: string) => {})
+  save.mockRejectedValueOnce(new Error('저장 실패'))
+  const failing = createAutosave(save)
+  const slow = createAutosave(() => new Promise<void>((resolve) => (finish = resolve)))
+  failing.change('a')
+  slow.change('b')
+
+  let failure: unknown
+  const flushed = flushAutosaves().catch((e: unknown) => (failure = e))
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(failure).toBeUndefined()
+  finish()
+  await flushed
+  expect(failure).toEqual(new Error('저장 실패'))
+  failing.dispose()
+  slow.dispose()
+})
