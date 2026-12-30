@@ -26,7 +26,8 @@ export function Connect({ makeGitHub, expired, onConnected }: ConnectProps) {
       if (!/^[\x21-\x7e]+$/.test(token)) throw new AuthError()
       const gh = makeGitHub(token)
       const repos = await gh.listRepos()
-      await setToken(token)
+      // 폰에 저장하지 못해도 맞는 토큰이니 이번에는 그대로 쓴다. 다음에 열 때 다시 묻는다
+      await setToken(token).catch(() => {})
       // 쓰던 코드를 브라우저가 지우지 않게 부탁한다. 사용자에게 묻는 브라우저도 있어 답은 기다리지 않는다
       void navigator.storage?.persist?.().catch(() => {})
       onConnected(gh, repos)

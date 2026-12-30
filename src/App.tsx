@@ -5,7 +5,7 @@ import { errorText, Notice } from './screens/Notice'
 import { RepoPicker } from './screens/RepoPicker'
 import { useLatestJob } from './screens/useLatestJob'
 import { Workspace } from './screens/Workspace'
-import { clearToken, getLastWorkspace, getToken } from './store/db'
+import { clearToken, getLastWorkspace, getToken, type SavedWorkspace } from './store/db'
 import { createDraftSession, type DraftSession } from './store/session'
 import { lastOpenFile, openWorkspace } from './store/workspace'
 
@@ -14,17 +14,16 @@ type Place =
   | { at: 'repos'; repos: Repo[] | null; message?: string }
   | { at: 'workspace'; session: DraftSession; initialPath: string | null }
 
-/** 마지막 작업 공간을 이어서 연다. 없으면 레포를 고르게 한다 */
-async function findPlace(gh: GitHub, repos: Repo[] | null): Promise<Place> {
+/** 마지막 작업 공간을 연다. 연 적이 없으면 null을, 브랜치가 없어졌으면 사용자에게 알릴 말을 돌려준다 */
+async function openLast(gh: GitHub): Promise<SavedWorkspace | string | null> {
   const last = await getLastWorkspace()
-  if (!last) return { at: 'repos', repos }
+  if (!last) return null
   const { repo, branch, defaultBranch } = last
   try {
-    const workspace = await openWorkspace(gh, { fullName: repo, defaultBranch }, branch)
-    return { at: 'workspace', session: createDraftSession(workspace), initialPath: lastOpenFile(repo) }
+    return await openWorkspace(gh, { fullName: repo, defaultBranch }, branch)
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 404)) throw e
-    return { at: 'repos', repos, message: `${branch} 브랜치를 찾을 수 없어요. 다시 골라 주세요` }
+    return `${branch} 브랜치를 찾을 수 없어요. 다시 골라 주세요`
   }
 }
 
@@ -39,16 +38,21 @@ export function App({ makeGitHub = createGitHub }: { makeGitHub?: (token: string
     void start()
   }, [])
 
-  async function start(connected?: { gh: GitHub; repos: Repo[] }) {
+  /** 이미 연결됐으면 그 연결을 쓴다. 폰에 저장하지 못한 토큰은 거기에만 있다 */
+  async function start(connected = gh, repos: Repo[] | null = null) {
     const isStale = startJob()
     setPlace({ at: 'start' })
     try {
-      const token = connected ? null : await getToken()
-      const gh = connected?.gh ?? (token === null ? null : makeGitHub(token))
-      if (!gh) return setAsking('first')
-      setGh(gh)
-      const next = await findPlace(gh, connected?.repos ?? null)
-      if (!isStale()) setPlace(next)
+      if (!connected) {
+        const token = await getToken()
+        if (token === null) return setAsking('first')
+        connected = makeGitHub(token)
+      }
+      setGh(connected)
+      const last = await openLast(connected)
+      if (isStale()) return
+      if (last === null || typeof last === 'string') setPlace({ at: 'repos', repos, message: last ?? undefined })
+      else enter(last, lastOpenFile(last.repo))
     } catch (e) {
       if (isStale()) return
       if (e instanceof AuthError) setAsking('expired')
@@ -56,10 +60,14 @@ export function App({ makeGitHub = createGitHub }: { makeGitHub?: (token: string
     }
   }
 
+  function enter(workspace: SavedWorkspace, initialPath: string | null) {
+    setPlace({ at: 'workspace', session: createDraftSession(workspace), initialPath })
+  }
+
   function onConnected(gh: GitHub, repos: Repo[]) {
     setGh(gh)
     setAsking(null)
-    if (place.at === 'start') void start({ gh, repos })
+    if (place.at === 'start') void start(gh, repos)
     if (place.at === 'repos') setPlace({ at: 'repos', repos })
   }
 
@@ -90,9 +98,7 @@ export function App({ makeGitHub = createGitHub }: { makeGitHub?: (token: string
           gh={gh}
           repos={place.repos}
           message={place.message}
-          onOpen={(workspace) =>
-            setPlace({ at: 'workspace', session: createDraftSession(workspace), initialPath: null })
-          }
+          onOpen={(workspace) => enter(workspace, null)}
           onAuthError={onAuthError}
           onLogout={logout}
         />

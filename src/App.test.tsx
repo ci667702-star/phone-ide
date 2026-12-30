@@ -2,6 +2,7 @@ import { undo } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
+import { openDB } from 'idb'
 import { StrictMode } from 'react'
 import { createFakeGitHub, type FakeFiles, type FakeGitHub } from '../dev/fakeGitHub'
 import { App } from './App'
@@ -14,7 +15,16 @@ import {
   type Repo,
   type Tree,
 } from './github/client'
-import { getToken, listDrafts, putDraft, setToken } from './store/db'
+import {
+  clearToken,
+  getLastWorkspace,
+  getToken,
+  getWorkspace,
+  listDrafts,
+  putDraft,
+  saveWorkspace,
+  setToken,
+} from './store/db'
 import { openWorkspace } from './store/workspace'
 
 const TOKEN = 'github_pat_good'
@@ -66,7 +76,7 @@ function openApp(makeGitHub: (token: string) => GitHub = () => gh) {
 /** 토큰을 넣고 me/apco를 연 적이 있는 폰 */
 async function usedPhone({ branch = 'main', openFile }: { branch?: string; openFile?: string } = {}) {
   await setToken(TOKEN)
-  await openWorkspace(gh, { fullName: 'me/apco', defaultBranch: 'main' }, branch)
+  await saveWorkspace(await openWorkspace(gh, { fullName: 'me/apco', defaultBranch: 'main' }, branch))
   if (openFile) localStorage.setItem('phone-ide:open', JSON.stringify(['me/apco', openFile]))
 }
 
@@ -126,10 +136,30 @@ function tapOnceDrawn(text: string) {
   observer.observe(document.body, { childList: true, subtree: true })
 }
 
-function breakStorage() {
-  return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+/** 폰에 아무것도 쓰지 못하게 한다. store를 주면 그 저장소에만 */
+function breakStorage(store?: string) {
+  const { put } = IDBObjectStore.prototype
+  return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+    if (store && store !== this.name) return put.apply(this, args)
     throw new DOMException('가득 찼다', 'QuotaExceededError')
   })
+}
+
+/** 놓아줄 때까지 토큰 저장소를 붙잡는다. 그동안 앱은 토큰을 지우지 못하고 기다린다 */
+async function holdToken(): Promise<() => void> {
+  const db = await openDB('phone-ide')
+  const { store } = db.transaction('token', 'readwrite')
+  let held = true
+  const letGo = () => {
+    held = false
+  }
+  // 테스트가 중간에 실패해도 놓아야 다음 테스트가 저장소를 비울 수 있다
+  onTestFinished(letGo)
+  void (async () => {
+    while (held) await store.count()
+    db.close()
+  })()
+  return letGo
 }
 
 interface Deferred<T> {
@@ -245,6 +275,27 @@ describe('연결', () => {
     expect(await getToken()).toBe(TOKEN)
   })
 
+  test('맞는 토큰이면 폰에 저장하지 못해도 이번에는 그대로 쓴다', async () => {
+    breakStorage()
+    openApp()
+    await connect()
+    await screen.findByRole('button', { name: 'me/apco' })
+    expect(alerts()).toEqual([])
+    expect(await getToken()).toBeNull()
+  })
+
+  test('저장하지 못한 토큰도 여는 데 실패했을 때 다시 묻지 않는다', async () => {
+    await usedPhone()
+    await clearToken()
+    breakStorage()
+    vi.spyOn(gh, 'loadTree').mockRejectedValueOnce(new ApiError(500, ''))
+    openApp()
+    await connect()
+    await screen.findByText('깃허브 요청에 실패했어요 (500)')
+    await tap('다시 시도')
+    await search()
+  })
+
   test('연결된 뒤에 저장 공간 유지를 한 번 요청한다', async () => {
     const persist = vi.fn(async () => true)
     Object.defineProperty(navigator, 'storage', { configurable: true, value: { persist } })
@@ -320,6 +371,31 @@ describe('연결', () => {
     await tokenField()
     expect(await getToken()).toBeNull()
   })
+
+  test.each(['지우기 전에', '지운 뒤에'])('로그아웃하는 사이에 누른 레포는 토큰을 %s 다 읽어도 열지 않는다', async (when) => {
+    await usedPhone()
+    openApp()
+    await tap('레포 바꾸기')
+    await screen.findByRole('button', { name: 'me/solo' })
+    const letGo = await holdToken()
+    await tap('로그아웃')
+    const slow = deferred<string[]>()
+    vi.spyOn(gh, 'listBranches').mockReturnValueOnce(slow.promise)
+    await tap('me/solo')
+    if (when === '지운 뒤에') {
+      letGo()
+      await tokenField()
+    }
+    slow.resolve(['main'])
+    await settle()
+    expect(listIsOpen()).toBe(false)
+    letGo()
+
+    // 떠난 화면이 뒤에서 바뀌지 않아, 다시 연결하면 하던 대로 레포를 고른다
+    await connect()
+    await screen.findByRole('heading', { name: '레포 고르기' })
+    expect(listIsOpen()).toBe(false)
+  })
 })
 
 describe('레포 고르기', () => {
@@ -328,6 +404,21 @@ describe('레포 고르기', () => {
     openApp()
     await connect()
     await screen.findByRole('button', { name: 'me/apco' })
+  }
+
+  /** me/apco의 dev를 여는 중에 레포 목록으로 돌아간다 */
+  async function giveUpOnDev() {
+    const slow = deferred<void>()
+    const { loadTree } = gh
+    vi.spyOn(gh, 'loadTree').mockImplementationOnce(async (...args) => {
+      await slow.promise
+      return loadTree(...args)
+    })
+    await tap('me/apco')
+    await tap('dev')
+    await tap('다른 레포 고르기')
+    slow.resolve()
+    await settle()
   }
 
   test('연결하면서 받은 목록을 받은 순서대로 보여주고 다시 받지 않는다', async () => {
@@ -413,18 +504,36 @@ describe('레포 고르기', () => {
 
   test('여는 중에 레포로 돌아가면 열지 않는다', async () => {
     await picker()
-    const slow = deferred<void>()
-    const { loadTree } = gh
-    vi.spyOn(gh, 'loadTree').mockImplementationOnce(async (...args) => {
-      await slow.promise
-      return loadTree(...args)
-    })
-    await tap('me/apco')
-    await tap('dev')
-    await tap('다른 레포 고르기')
-    slow.resolve()
-    await settle()
+    await giveUpOnDev()
     expect(rows()).toEqual(['me/apco', 'me/solo', 'me/empty'])
+  })
+
+  test('다른 브랜치를 열다 말고 앱을 닫으면, 다음에는 쓰던 브랜치가 초안과 함께 열린다', async () => {
+    await usedPhone()
+    const app = openApp()
+    type(await openFile(A, 'class A {}\n'), '// 고침\n')
+    await tap('파일 목록')
+    await tap('레포 바꾸기')
+    await giveUpOnDev()
+    app.unmount()
+
+    openApp()
+    await editorWith('class A {}\n// 고침\n')
+    await tap('파일 목록')
+    expect(screen.getByText('main')).toBeTruthy()
+    expect(await unsynced()).toHaveLength(2)
+  })
+
+  test('열다 만 브랜치가 그사이 바뀌었어도, 폰에 적어 둔 기준 커밋은 그대로다', async () => {
+    await usedPhone({ branch: 'dev' })
+    const pinned = (await getLastWorkspace())!
+    expect(pinned.branch).toBe('dev')
+    await usedPhone()
+    gh.moveBranch('me/apco', 'dev', { 'New.java': '' })
+    openApp()
+    await tap('레포 바꾸기')
+    await giveUpOnDev()
+    expect(await getWorkspace('me/apco', 'dev')).toEqual(pinned)
   })
 
   test.each([
@@ -586,6 +695,7 @@ describe('다시 열기', () => {
     finish(slow, old)
     await settle()
     expect(rows()).toEqual(['New.java'])
+    expect((await getLastWorkspace())?.tree).toEqual(await gh.loadTree('me/apco', 'main'))
   })
 
   test('브랜치가 없어졌으면 레포 화면에서 다시 고르게 한다', async () => {
@@ -876,6 +986,62 @@ describe('저장 실패', () => {
     await expectSaved('class A {}\n12')
   })
 
+  test('아무것도 쓸 수 없는 폰에서도 쓰던 초안이 열리고, 자리가 생기면 이어서 저장한다', async () => {
+    await usedPhone({ openFile: A })
+    await putDraft({ repo: 'me/apco', branch: 'main', path: A, mode: '100644', baseText: 'class A {}\n', text: '쓰던 글' })
+    const broken = breakStorage()
+    openApp()
+    const view = await editorWith('쓰던 글')
+    expect(alerts()).toEqual([])
+    type(view, '1')
+    leavePage()
+    await screen.findByText(NOT_SAVED)
+    await expectSaved('쓰던 글')
+
+    broken.mockRestore()
+    type(view, '2')
+    leavePage()
+    await waitFor(() => expect(alerts()).toEqual([]))
+    await expectSaved('쓰던 글12')
+  })
+
+  test('작업 공간을 적지 못한 채 열었어도, 초안을 저장하면 그 초안의 기준 커밋이 함께 남는다', async () => {
+    const broken = breakStorage()
+    openApp()
+    await connect()
+    await tap('me/apco')
+    await tap('main')
+    const view = await openFile(A, 'class A {}\n')
+    expect(await getLastWorkspace()).toBeNull()
+    broken.mockRestore()
+    type(view, '// 고침')
+    leavePage()
+    await expectSaved('class A {}\n// 고침')
+
+    const opened = await gh.loadTree('me/apco', 'main')
+    expect((await getLastWorkspace())?.tree).toEqual(opened)
+    gh.moveBranch('me/apco', 'main', { [A]: '남이 고침' })
+    const again = await openWorkspace(gh, { fullName: 'me/apco', defaultBranch: 'main' }, 'main')
+    expect(again.tree).toEqual(opened)
+  })
+
+  test('기준 커밋을 적지 못하면 초안도 적지 않는다. 옛 커밋에 붙은 초안은 남의 변경을 되돌린다', async () => {
+    await usedPhone()
+    gh.moveBranch('me/apco', 'main', { [A]: '남이 고침' })
+    const broken = breakStorage('workspaces')
+    openApp()
+    type(await openFile(A, '남이 고침'), ', 나도 고침')
+    leavePage()
+    await screen.findByText(NOT_SAVED)
+    expect(await listDrafts('me/apco', 'main')).toEqual([])
+
+    broken.mockRestore()
+    await tap('다시 시도')
+    await waitFor(() => expect(alerts()).toEqual([]))
+    await expectSaved('남이 고침, 나도 고침')
+    expect((await getLastWorkspace())?.tree).toEqual(await gh.loadTree('me/apco', 'main'))
+  })
+
   test.each([
     ['다른 파일', () => tap(/B\.java/)],
     ['다른 레포', () => tap('레포 바꾸기')],
@@ -956,6 +1122,34 @@ describe('파일 목록', () => {
     expect(screen.getByText('me/apco')).toBeTruthy()
     expect(screen.getByText('main')).toBeTruthy()
     expect(rows()).toEqual(['●New.javan', '●z.txt', 'B.md', 'b.txta', 'c.txta/b', 'd.txt…/b/c'])
+  })
+
+  test.each([
+    ['다시 시도하면', () => tap('다시 시도')],
+    [
+      '파일을 열면',
+      async () => {
+        await openFile(B, 'class B {}\n')
+        await tap('파일 목록')
+      },
+    ],
+  ])('고친 파일을 읽지 못하면 알리고, %s 보여준다', async (_, recover) => {
+    await setToken(TOKEN)
+    openApp()
+    await tap('me/apco')
+    const broken = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(() => {
+      throw new DOMException('실패', 'UnknownError')
+    })
+    await tap('main')
+    await screen.findByText('문제가 생겼어요')
+    expect(rows()).toHaveLength(4)
+
+    await putDraft({ repo: 'me/apco', branch: 'main', path: 'New.java', mode: '100644', baseText: null, text: '' })
+    broken.mockRestore()
+    await recover()
+    await unsynced()
+    expect(rows()[0]).toBe('●New.java')
+    expect(alerts()).toEqual([])
   })
 
   test('경로 전체에서 찾는다. 대소문자와 앞뒤 공백은 가리지 않는다', async () => {

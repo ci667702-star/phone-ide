@@ -71,6 +71,17 @@ test('읽는 사이에 커밋이 정리되면 옛 내용을 버리고 새 커밋
   expect(await listDrafts('me/apco', 'main')).toEqual([])
 })
 
+test('이어서 열 파일의 초안을 읽지 못하면 한 번만 알리고, 다시 시도하면 그 파일을 연다', async () => {
+  const gh = createFakeGitHub({ 'me/apco': { main: { 'A.java': 'a' } } })
+  const session = createDraftSession(await openWorkspace(gh, apco, 'main'))
+  vi.spyOn(session, 'drafts').mockRejectedValueOnce(new Error('실패'))
+  show(gh, session, 'A.java')
+  expect(await screen.findAllByRole('alert')).toHaveLength(1)
+  await tap('다시 시도')
+  await waitFor(() => expect(shownText()).toBe('a'))
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
 describe('저장이 오래 걸릴 때', () => {
   let finishSaving: () => void
   let onChangeRepo: () => void

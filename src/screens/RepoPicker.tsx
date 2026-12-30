@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AuthError, type GitHub, type Repo } from '../github/client'
 import type { SavedWorkspace } from '../store/db'
 import { openWorkspace } from '../store/workspace'
@@ -18,6 +18,8 @@ interface RepoPickerProps {
 
 export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, onLogout }: RepoPickerProps) {
   const startJob = useLatestJob()
+  // 로그아웃하는 동안 누른 것은 하지 않는다. 떠난 뒤에 끝나면 다음 화면을 바꿔 버린다
+  const leaving = useRef(false)
   const [repos, setRepos] = useState(received)
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<{ repo: Repo; branches: string[] } | null>(null)
@@ -25,6 +27,7 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
   const [failure, setFailure] = useState<{ text: string; retry?: () => void } | null>(null)
 
   async function attempt(job: (isStale: () => boolean) => Promise<void>) {
+    if (leaving.current) return
     const isStale = startJob()
     setBusy(true)
     setFailure(null)
@@ -61,6 +64,17 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
       setPicked({ repo, branches: [...branches].sort((a, b) => isDefault(b) - isDefault(a)) })
     })
 
+  const logout = () =>
+    attempt(async () => {
+      leaving.current = true
+      try {
+        await onLogout()
+      } catch (e) {
+        leaving.current = false
+        throw e
+      }
+    })
+
   function backToRepos() {
     startJob()
     setBusy(false)
@@ -80,7 +94,7 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
             다른 레포 고르기
           </button>
         ) : (
-          <button type="button" onClick={() => void attempt(onLogout)}>
+          <button type="button" onClick={() => void logout()}>
             로그아웃
           </button>
         )}

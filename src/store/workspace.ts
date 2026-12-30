@@ -1,31 +1,23 @@
 import { NetworkError, type GitHub, type Repo } from '../github/client'
-import { getWorkspace, listDrafts, saveWorkspace, type SavedWorkspace } from './db'
+import { getWorkspace, listDrafts, type SavedWorkspace } from './db'
 
-let lastTurn = 0
-
-/** 커밋 안 한 변경이 있으면 처음 연 커밋을 그대로, 없으면 브랜치의 지금 커밋을 연다 */
+/**
+ * 커밋 안 한 변경이 있으면 처음 연 커밋을 그대로, 없으면 브랜치의 지금 커밋을 연다.
+ * 읽기만 한다. 열다가 그만둘 수 있으므로 폰에 적는 일은 세션이 한다
+ */
 export async function openWorkspace(
   gh: GitHub,
   { fullName: repo, defaultBranch }: Pick<Repo, 'fullName' | 'defaultBranch'>,
   branch: string,
 ): Promise<SavedWorkspace> {
-  const turn = ++lastTurn
   const saved = await getWorkspace(repo, branch)
-
-  async function load(): Promise<SavedWorkspace> {
-    if (saved && (await listDrafts(repo, branch)).length > 0) return saved
-    try {
-      return { repo, branch, defaultBranch, tree: await gh.loadTree(repo, branch) }
-    } catch (e) {
-      if (saved && e instanceof NetworkError) return saved
-      throw e
-    }
+  if (saved && (await listDrafts(repo, branch)).length > 0) return saved
+  try {
+    return { repo, branch, defaultBranch, tree: await gh.loadTree(repo, branch) }
+  } catch (e) {
+    if (saved && e instanceof NetworkError) return saved
+    throw e
   }
-
-  const workspace = await load()
-  // 그사이 다른 것을 열었으면 마지막 작업 공간은 그쪽이다. 덮으면 다음에 엉뚱한 브랜치가 열린다
-  if (turn === lastTurn) await saveWorkspace(workspace)
-  return workspace
 }
 
 function isMalformed(segment: string): boolean {

@@ -50,22 +50,37 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   const [file, setFile] = useState<OpenFile | null>(null)
   const [view, setView] = useState<EditorView | null>(null)
   const [drafts, setDrafts] = useState<Draft[]>([])
+  // 초안을 읽지 못한 까닭. 그동안은 목록에 ●와 새 파일이 빠져 있을 수 있다
+  const [draftsError, setDraftsError] = useState<unknown>(null)
   const [listOpen, setListOpen] = useState(initialPath === null)
   const [opening, setOpening] = useState(false)
   const [failure, setFailure] = useState<{ text: string; retryPath?: string } | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
 
   useEffect(() => {
-    refreshDrafts()
-    if (initialPath !== null) void openFile(initialPath)
+    if (initialPath === null) refreshDrafts()
+    else void openFile(initialPath)
   }, [])
 
   // 파일을 바꾸거나 화면을 떠나면 그 파일의 자동 저장을 끝낸다
   useEffect(() => () => file?.autosave.dispose(), [file])
 
+  /** 초안을 읽고, 화면의 ●와 새 파일도 그에 맞춘다 */
+  async function readDrafts(): Promise<Draft[]> {
+    try {
+      const drafts = await session.drafts()
+      setDrafts(drafts)
+      setDraftsError(null)
+      return drafts
+    } catch (e) {
+      setDraftsError(e)
+      throw e
+    }
+  }
+
   function refreshDrafts() {
-    // 못 읽으면 ●만 늦게 바뀐다. 저장은 이미 끝났다
-    session.drafts().then(setDrafts, () => {})
+    // 못 읽었으면 목록이 알린다
+    readDrafts().catch(() => {})
   }
 
   async function save(path: string, text: string) {
@@ -118,7 +133,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     try {
       for (;;) {
         const workspace = session.workspace()
-        const content = await read(workspace, await session.drafts())
+        const content = await read(workspace, await readDrafts())
         if (isStale()) return null
         if (content === null || typeof content === 'string') {
           setOpening(false)
@@ -180,6 +195,8 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   }
 
   function closeList() {
+    // 열린 파일이 없으면 목록 뒤에 보여줄 것이 없다
+    if (!file) return
     cancelOpening()
     setListOpen(false)
   }
@@ -226,11 +243,13 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             onClose={closeList}
           >
             {loading}
-            {failure && (
+            {failure ? (
               <Notice
                 text={failure.text}
                 onRetry={failure.retryPath === undefined ? undefined : () => void openFile(failure.retryPath!)}
               />
+            ) : (
+              draftsError !== null && <Notice text={errorText(draftsError)} onRetry={refreshDrafts} />
             )}
           </FileList>
         )}
