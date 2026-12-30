@@ -122,3 +122,7 @@ export async function settleCommit(committed: Draft[], next: SavedWorkspace): Pr
     throw e
   }
 }
+
+export async function deleteDraft(repo: string, branch: string, path: string): Promise<void> {
+  await (await open()).delete('drafts', [repo, branch, path])
+}

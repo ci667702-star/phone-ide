@@ -1,5 +1,6 @@
 import {
   clearToken,
+  deleteDraft,
   getLastWorkspace,
   getToken,
   getWorkspace,
@@ -174,4 +175,17 @@ test('로그아웃해도 초안은 남는다', async () => {
   await clearToken()
   expect(await getToken()).toBeNull()
   expect(await listDrafts('me/app', 'main')).toHaveLength(1)
+})
+
+test('초안 하나만 지운다. 없는 초안을 지워도 괜찮다', async () => {
+  const added = { ...d, path: 'B.java', baseText: null, text: '' }
+  const others = [
+    { ...added, branch: 'main2' },
+    { ...added, repo: 'me/app2' },
+  ]
+  for (const draft of [d, added, ...others]) await putDraft(draft)
+  await deleteDraft('me/app', 'main', 'B.java')
+  await deleteDraft('me/app', 'main', 'B.java')
+  expect(await listDrafts('me/app', 'main')).toEqual([d])
+  for (const draft of others) expect(await listDrafts(draft.repo, draft.branch)).toEqual([draft])
 })
