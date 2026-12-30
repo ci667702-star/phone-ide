@@ -202,6 +202,7 @@ test('정리하는 사이에 온 저장은 새 브랜치에 적힌다', async ()
 ```ts
 type Target = { kind: 'new'; branch: string } | { kind: 'current' }
 class ConflictError extends Error {}       // 현재 브랜치가 앞서 나감
+class BranchRejectedError extends Error {} // 보호됐거나 지워져서 현재 브랜치에 바로 커밋할 수 없음
 class BranchExistsError extends Error {}
 commitDrafts(gh: GitHub, ws: SavedWorkspace, drafts: Draft[], message: string, target: Target): Promise<SavedWorkspace>
 createPullRequest(gh: GitHub, p: { repo: string; head: string; base: string; title: string }): Promise<string> // PR 주소
@@ -213,7 +214,7 @@ suggestBranch(now: Date): string           // 'phone/20261230-1405', 폰의 현�
   - `실행 권한을 유지한다`: `gradlew` 초안의 tree 항목이 `mode: '100755'`.
   - `새 브랜치`: `POST /git/refs`에 `ref: 'refs/heads/phone/x'`.
   - `현재 브랜치`: `PATCH /git/refs/heads/main`에 `force: false`.
-  - `PATCH가 422면 ConflictError`, `POST refs가 422이고 메시지가 'Reference already exists'면 BranchExistsError`, 다른 422는 `ApiError` 그대로.
+  - `PATCH가 422이고 메시지가 'Update is not a fast forward'면 ConflictError`, 그 밖의 PATCH 422는 `BranchRejectedError`. `POST refs가 422이고 메시지가 'Reference already exists'면 BranchExistsError`, 다른 422는 `ApiError` 그대로.
   - `새 파일`: `baseText: null`인 초안은 `mode: '100644'`로 tree에 들어가고, 결과 목록에 경로순으로 추가된다.
   - `결과 작업 공간`: 새 브랜치 이름, 새 `headSha`와 `treeSha`, 고친 항목만 새 blob sha와 바이트 크기로 바뀐 목록.
   - `suggestBranch(new Date(2026, 11, 30, 14, 5))`는 `'phone/20261230-1405'`.
@@ -263,7 +264,7 @@ newPathError(path: string, existing: string[]): string | null                   
   - `잘못된 토큰은 저장하지 않는다`: `listRepos`가 `AuthError`면 `토큰이 맞지 않거나 만료됐어요`를 보여준다.
   - `다시 열면 이어서 쓴다`: 초안이 있는 상태로 `App`을 새로 그리면 마지막 작업 공간과 고친 내용이 보인다. `gh`가 `NetworkError`를 던져도 같다.
   - `저장 실패를 알린다`: 저장이 실패하면 `폰에 저장하지 못했어요. 이 화면을 닫지 마세요`가 보이고, 다음 저장이 성공하면 사라진다.
-  - `깃허브 오류`: `ApiError`면 `깃허브 요청에 실패했어요 (403)`처럼 상태 번호를, `NetworkError`면 `인터넷에 연결할 수 없어요`를 보여주고, 둘 다 다시 시도 버튼이 있다. 그 밖의 오류는 `문제가 생겼어요`.
+  - `깃허브 오류`: `ApiError`면 `깃허브 요청에 실패했어요 (403)`처럼 상태 번호를, `NetworkError`면 `인터넷에 연결할 수 없어요`를 보여주고, 둘 다 다시 시도 버튼이 있다. 403과 404에는 `토큰이 이 레포를 허용하는지 확인해 주세요`를 덧붙인다. 그 밖의 오류는 `문제가 생겼어요`.
   - `저장 공간 유지 요청`: 연결되면 `navigator.storage.persist`를 한 번 부르고, 없는 브라우저에서도 동작한다.
   - `초안이 있으면 headSha를 고정한다`: 원격이 `c9`로 바뀌어도 `openWorkspace`는 저장된 `c1`을 돌려준다. 초안이 없으면 `c9`, 초안 없이 `NetworkError`면 저장된 작업 공간.
   - `편집 중 토큰이 만료돼도 초안이 남는다`: `AuthError` 뒤 새 토큰을 넣으면 같은 파일과 내용으로 돌아온다.
@@ -293,11 +294,11 @@ Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorks
   - `기본은 새 브랜치`: 브랜치 칸에 `suggestBranch` 값이 있고, 현재 브랜치에 커밋하려면 직접 바꿔 골라야 한다.
   - `메시지가 비면 커밋 버튼이 꺼진다`.
   - `두 번 눌러도 한 번만`: 연달아 클릭해도 `commitDrafts`에 해당하는 commit 요청이 1번.
-  - `충돌`: `ConflictError`면 `그사이 브랜치가 바뀌었어요. 새 브랜치에 커밋해 주세요`를 보여주고 새 브랜치를 선택해 둔다. 초안은 그대로다.
+  - `충돌`: `ConflictError`면 `그사이 브랜치가 바뀌었어요. 새 브랜치에 커밋해 주세요`를 보여주고 새 브랜치를 선택해 둔다. 초안은 그대로다. `BranchRejectedError`면 `이 브랜치에는 바로 커밋할 수 없어요. 새 브랜치에 커밋해 주세요`이고 나머지는 같다.
   - `이미 있는 브랜치`: `BranchExistsError`거나 그 이름으로 폰에 남은 초안이 있으면 `이미 있는 브랜치예요. 다른 이름을 써 주세요`. 폰에 남은 초안 때문이면 요청을 보내지 않는다. 브랜치 이름의 앞뒤 공백은 지운다.
   - `인터넷 끊김`: `커밋하지 못했어요. 코드는 폰에 남아 있어요`와 다시 시도 버튼.
   - `되돌리기`: 확인을 거친 뒤 그 파일의 초안만 지운다.
-  - `PR`: 기본 브랜치가 아닌 곳에 커밋한 뒤 `PR 만들기`를 누르면 `base`가 `defaultBranch`이고, 완료 뒤 PR 링크가 보인다.
+  - `PR`: 기본 브랜치가 아닌 곳에 커밋한 뒤 `PR 만들기`를 누르면 `base`가 `defaultBranch`이고, 완료 뒤 PR 링크가 보인다. 422면 `PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지 확인해 주세요`.
 - [ ] **Step 2:** `npx vitest run src/screens` → FAIL.
 - [ ] **Step 3:** `diff`의 `structuredPatch`(앞뒤 3줄)로 구현한다. 커밋에 성공하면 `session.settle` → `onCommitted` 순서로 부르고, 되돌리기는 `session.discard`를 쓴다. 열린 편집기는 옮겨진 초안이 있으면 그 내용을 이어서 쓰고, 되돌린 파일이면 원래 내용으로 바뀐다. 올리는 동안에는 되돌리기를 끈다.
 - [ ] **Step 4:** `npm test` 전체 PASS. 커밋 `feat: 변경 확인과 커밋`.
