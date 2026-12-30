@@ -1,3 +1,14 @@
+// 아직 저장할 것이 있을 수 있는 자동 저장의 flush
+const alive = new Set<() => Promise<void>>()
+
+/** 페이지의 모든 자동 저장을 지금 저장한다. 하나라도 실패하면 거절된다 */
+export async function flushAutosaves(): Promise<void> {
+  // 하나가 실패해도 나머지가 아직 쓰는 중일 수 있어, 모두 끝난 뒤에 알린다
+  const results = await Promise.allSettled(Array.from(alive, (flush) => flush()))
+  const failure = results.find((result) => result.status === 'rejected')
+  if (failure) throw failure.reason
+}
+
 export function createAutosave(save: (text: string) => Promise<void>, delayMs = 800) {
   let pending: string | null = null
   let running: Promise<void> | null = null
@@ -38,6 +49,7 @@ export function createAutosave(save: (text: string) => Promise<void>, delayMs = 
   }
   document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('pagehide', flushQuietly)
+  alive.add(flush)
 
   return {
     change(text: string) {
@@ -47,7 +59,10 @@ export function createAutosave(save: (text: string) => Promise<void>, delayMs = 
     },
     flush,
     dispose() {
-      flushQuietly()
+      // 저장 중이면 flushAutosaves가 끝까지 기다려야 하므로, 끝난 뒤에 뺀다
+      void flush()
+        .catch(() => {})
+        .finally(() => alive.delete(flush))
       document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('pagehide', flushQuietly)
     },
