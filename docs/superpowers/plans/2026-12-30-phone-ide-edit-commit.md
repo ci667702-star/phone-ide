@@ -41,7 +41,11 @@
 | `src/store/db.ts` | 토큰, 작업 공간, 초안 저장 |
 | `src/store/session.ts` | 저장과 커밋 뒤 정리를 한 줄로 세워, 늦게 온 저장이 예전 브랜치에 적히지 않게 함 |
 | `src/editor/Editor.tsx`, `KeyBar.tsx`, `autosave.ts` | 편집기, 기호줄, 자동 저장 |
-| `src/screens/Connect.tsx`, `RepoPicker.tsx`, `Workspace.tsx`, `Changes.tsx` | 화면 |
+| `src/store/workspace.ts` | 작업 공간 열기, 새 파일 경로 확인 |
+| `src/screens/Connect.tsx`, `RepoPicker.tsx`, `Workspace.tsx`, `FileList.tsx`, `Changes.tsx` | 화면 |
+| `src/screens/Notice.tsx` | 오류 문구와 다시 시도 버튼 |
+| `src/screens/useBackToClose.ts`, `useAppHeight.ts` | 폰의 뒤로 가기와 화면 키보드 대응 |
+| `dev/fakeGitHub.ts`, `dev/demo.html` | 테스트와 토큰 없는 연습 화면이 함께 쓰는 가짜 깃허브. 빌드에는 들어가지 않는다 |
 | `src/App.tsx` | 화면 전환, 토큰 만료 처리 |
 
 테스트는 대상 파일 옆에 `*.test.ts(x)`로 둔다.
@@ -249,13 +253,16 @@ createAutosave(save: (text: string) => Promise<void>, delayMs?: number /* 800 */
 
 ### Task 6: 연결부터 편집까지
 
-**Files:** Create `src/screens/Connect.tsx`, `src/screens/RepoPicker.tsx`, `src/screens/Workspace.tsx`, `src/App.tsx`, `src/styles.css` · Modify `src/main.tsx`, `index.html`, `src/github/client.ts` · Test `src/App.test.tsx`, `src/github/client.test.ts`
+**Files:** Create `src/App.tsx`, `src/store/workspace.ts`, `src/screens/{Connect,RepoPicker,Workspace,FileList,Notice}.tsx`, `src/styles.css`, `dev/fakeGitHub.ts` · Modify `src/main.tsx`, `src/github/client.ts`, `tsconfig.json` · Test `src/App.test.tsx`, `src/store/workspace.test.ts`, `src/github/client.test.ts`
+
+Step 4와 5에서 더: Create `src/screens/useBackToClose.ts`, `src/screens/useAppHeight.ts`, `dev/demo.html`, `dev/demo.tsx` · Modify `index.html`, `src/styles.css`
 
 **Interfaces — Consumes:** Task 2, 3, 5의 함수. 초안은 `putDraft`, `listDrafts`가 아니라 `DraftSession`으로만 쓰고 읽는다. 파일은 `workspace()`를 먼저 받아 두고 읽은 뒤 `open`하며, `false`면 처음부터 다시 읽는다. **Produces:**
 ```ts
 App(props: { makeGitHub?: (token: string) => GitHub })
-openWorkspace(gh: GitHub, repo: Repo, branch: string): Promise<SavedWorkspace>  // Workspace.tsx
-newPathError(path: string, existing: string[]): string | null                   // Workspace.tsx, null이면 사용 가능
+openWorkspace(gh: GitHub, repo: Pick<Repo, 'fullName' | 'defaultBranch'>, branch: string): Promise<SavedWorkspace>  // workspace.ts
+newPathError(path: string, existing: string[]): string | null                   // workspace.ts, null이면 사용 가능
+errorText(error: unknown): string                                               // Notice.tsx, 화면마다 같은 오류 문구
 // client.ts의 Tree에 더한다: 심볼릭 링크와 서브모듈의 경로. 편집은 못 하지만 새 파일이 덮어쓰면 안 된다
 type Tree = { headSha: string; treeSha: string; entries: Entry[]; blocked: string[]; truncated: boolean }
 ```
@@ -272,14 +279,18 @@ type Tree = { headSha: string; treeSha: string; entries: Entry[]; blocked: strin
   - `편집 중 토큰이 만료돼도 초안이 남는다`: `AuthError` 뒤 새 토큰을 넣으면 같은 파일과 내용으로 돌아온다.
   - `바이너리와 큰 파일`: 각각 `편집할 수 없는 파일이에요`, `1MB가 넘어 열 수 없어요`.
   - `truncated`면 `파일이 너무 많아 일부만 보여요`.
+  - `마지막 파일로 돌아온다`: 앱을 다시 열면 마지막에 열었던 파일이 열린다. 그 파일이 없으면 파일 목록이 열린다.
+  - `없어진 브랜치`: 다시 열 때 마지막 브랜치가 404면 레포 화면으로 가고 `phone/x 브랜치를 찾을 수 없어요. 다시 골라 주세요`가 보인다.
+  - `로그아웃`: 레포 화면의 `로그아웃`을 누르면 토큰이 지워지고 연결 화면이 나온다. 초안은 남는다.
   - `새 파일`: `＋ 새 파일`에 `src/main/java/B.java`를 넣으면 빈 편집기가 열리고 목록에 `●`와 함께 보이며, 앱을 다시 열어도 남는다.
   - `newPathError`: 빈 값, `/a`, `a/`, `a//b`, `../a`, `a/./b`, `.git/x`, 역슬래시가 든 경로, 이미 있는 파일, 기존 파일을 폴더로 쓰는 경로(`A.java/B`), 기존 폴더와 같은 경로는 오류 문구를 돌려준다. `src/B.java`는 `null`.
   - `보이지 않는 항목도 덮어쓰지 않는다`: `blocked`에 있는 경로와 그 아래 경로도 새 파일로 만들 수 없다. `truncated`면 `＋ 새 파일`이 꺼지고 `파일이 너무 많아 새 파일은 만들 수 없어요`가 보인다.
   - `빈 레포`(브랜치 0개)면 `아직 커밋이 없는 레포예요`.
 - [ ] **Step 2:** `npx vitest run src/App.test.tsx` → FAIL.
 - [ ] **Step 3:** 구현한다. 연결 화면에는 필요한 권한 두 가지, 레포를 골라서 허용하라는 안내, 짧은 만료일 안내, `https://github.com/settings/personal-access-tokens/new` 링크를 둔다. 입력칸은 `type="password"`. `☰`를 누르면 경로 검색이 되는 파일 목록이 열린다. 파일을 바꾸기 전에 `flush()`를 기다린다.
-- [ ] **Step 4:** 기호줄을 키보드 위에 붙인다. viewport 메타에 `interactive-widget=resizes-content`를 넣고, 아이폰은 `visualViewport`의 높이에 맞춘다. 실수로 당겨서 새로고침되지 않게 `overscroll-behavior: none`을 준다.
-- [ ] **Step 5:** 같은 명령 PASS. `npm run dev`로 360x740 화면에서 가로 스크롤이 없는지 확인한다. 커밋 `feat: 레포를 열고 편집하기`.
+  같은 명령 PASS. 커밋 `feat: 레포를 열고 편집하기`.
+- [ ] **Step 4:** 기호줄을 키보드 위에 붙인다. viewport 메타에 `interactive-widget=resizes-content`를 넣고, 아이폰은 `visualViewport`의 높이에 맞춘다. 실수로 당겨서 새로고침되지 않게 `overscroll-behavior: none`을 준다. 파일 목록이 열려 있을 때 폰의 뒤로 가기는 앱을 나가지 않고 목록을 닫는다.
+- [ ] **Step 5:** 디자인을 입힌다. `dev/demo.html`은 가짜 깃허브로 앱을 띄운다. `npm run dev`로 360x740 화면에서 밝은 화면과 어두운 화면, 가로 스크롤이 없는지, 쓰자마자 새로고침해도 내용이 남는지 확인한다. 커밋 `feat: 폰 화면에 맞추기`.
 
 ### Task 7: 변경 확인, 커밋, PR
 
@@ -301,6 +312,7 @@ Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorks
   - `이미 있는 브랜치`: `BranchExistsError`거나 그 이름으로 폰에 남은 초안이 있으면 `이미 있는 브랜치예요. 다른 이름을 써 주세요`. 폰에 남은 초안 때문이면 요청을 보내지 않는다. 브랜치 이름의 앞뒤 공백은 지운다.
   - `인터넷 끊김`: `인터넷이 끊겨 커밋됐는지 확인하지 못했어요. 코드는 폰에 남아 있어요`와 다시 시도 버튼. 그 뒤 다시 시도해서 `BranchExistsError`나 `ConflictError`가 나면 `조금 전 커밋이 이미 올라갔을 수 있어요. 깃허브에서 확인하거나 새 브랜치 이름으로 커밋해 주세요`.
   - `되돌리기`: 확인을 거친 뒤 그 파일의 초안만 지운다.
+  - `뒤로 가기`: 폰의 뒤로 가기는 변경 화면을 닫고 편집기로 돌아간다. 커밋은 계속 진행된다.
   - `PR`: 기본 브랜치가 아닌 곳에 커밋한 뒤 `PR 만들기`를 누르면 `base`가 `defaultBranch`이고, 완료 뒤 PR 링크가 보인다. 422면 `PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지 확인해 주세요`.
 - [ ] **Step 2:** `npx vitest run src/screens` → FAIL.
 - [ ] **Step 3:** `diff`의 `structuredPatch`(앞뒤 3줄)로 구현한다. 커밋에 성공하면 `session.settle` → `onCommitted` 순서로 부르고, 되돌리기는 `session.discard`를 쓴다. 열린 편집기는 옮겨진 초안이 있으면 그 내용을 이어서 쓰고, 되돌린 파일이면 원래 내용으로 바뀐다. 올리는 동안에는 되돌리기를 끈다.
