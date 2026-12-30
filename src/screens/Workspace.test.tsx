@@ -1,12 +1,12 @@
 // 앱 전체로는 만들 수 없거나 때를 맞추기 어려운 순서를, 세션을 직접 만들어 확인한다
 import { EditorView } from '@codemirror/view'
-import { act, render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { createFakeGitHub } from '../../dev/fakeGitHub'
 import type { FileResult, GitHub } from '../github/client'
 import { listDrafts, putDraft, type Draft, type SavedWorkspace } from '../store/db'
 import { createDraftSession, type DraftSession } from '../store/session'
 import { openWorkspace } from '../store/workspace'
+import { settle, tap } from '../test-app'
 import { Workspace } from './Workspace'
 
 const apco = { fullName: 'me/apco', defaultBranch: 'main' }
@@ -24,12 +24,8 @@ function show(gh: GitHub, session: DraftSession, initialPath: string | null, onC
   )
 }
 
-const tap = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
 const editor = () => EditorView.findFromDOM(screen.getByRole('textbox', { name: '코드 편집기' }))!
 const shownText = () => editor().state.sliceDoc()
-
-/** 앱이 하던 일을 마칠 틈을 준다 */
-const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
 
 test('읽는 사이에 커밋이 정리되면 옛 내용을 버리고 새 커밋에서 다시 읽는다', async () => {
   const gh = createFakeGitHub({
@@ -80,6 +76,16 @@ test('이어서 열 파일의 초안을 읽지 못하면 한 번만 알리고, �
   await tap('다시 시도')
   await waitFor(() => expect(shownText()).toBe('a'))
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('자동 저장을 기다리는 중에 화면이 사라지면 친 글자를 바로 저장한다', async () => {
+  const gh = createFakeGitHub({ 'me/apco': { main: { 'A.java': 'a' } } })
+  const session = createDraftSession(await openWorkspace(gh, apco, 'main'))
+  show(gh, session, 'A.java')
+  await waitFor(() => expect(shownText()).toBe('a'))
+  editor().dispatch({ changes: { from: 1, insert: '1' } })
+  cleanup()
+  expect((await session.drafts()).map((draft) => draft.text)).toEqual(['a1'])
 })
 
 describe('저장이 오래 걸릴 때', () => {
