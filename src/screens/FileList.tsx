@@ -6,7 +6,7 @@ const MAX_ROWS = 200
 export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
 /** 이름이 같은 파일을 구별해 주는 마지막 두 폴더 */
-function lastFolders(path: string): string {
+export function lastFolders(path: string): string {
   const folders = path.split('/').slice(0, -1)
   return (folders.length > 2 ? '…/' : '') + folders.slice(-2).join('/')
 }
@@ -24,6 +24,11 @@ interface FileListProps {
   drafts: Draft[]
   /** 열려 있는 파일. 없으면 목록을 닫을 수 없다 */
   openPath: string | null
+  /** 변경 화면이 위를 덮고 있다 */
+  covered: boolean
+  /** 커밋이 올라가 정리될 때까지는 레포를 떠날 수 없다 */
+  uploading: boolean
+  changesButton: ReactNode
   /** 파일을 여는 중이라는 표시나 열지 못한 까닭 */
   children: ReactNode
   onPick(path: string): void
@@ -46,7 +51,7 @@ export function FileList(props: FileListProps) {
   )
 
   return (
-    <section className="file-list" aria-label="파일 목록">
+    <section className="file-list" aria-label="파일 목록" inert={props.covered}>
       <header>
         {props.openPath !== null && (
           <button type="button" aria-label="닫기" onClick={props.onClose}>
@@ -57,7 +62,7 @@ export function FileList(props: FileListProps) {
           <h2>{repo}</h2>
           <p>{branch}</p>
         </div>
-        <button type="button" onClick={props.onChangeRepo}>
+        <button type="button" disabled={props.uploading} onClick={props.onChangeRepo}>
           레포 바꾸기
         </button>
       </header>
@@ -72,9 +77,12 @@ export function FileList(props: FileListProps) {
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
-      <button type="button" disabled={tree.truncated} aria-expanded={creating} onClick={() => setCreating(!creating)}>
-        ＋ 새 파일
-      </button>
+      <div className="file-actions">
+        <button type="button" disabled={tree.truncated} aria-expanded={creating} onClick={() => setCreating(!creating)}>
+          ＋ 새 파일
+        </button>
+        {props.changesButton}
+      </div>
       {tree.truncated && (
         <>
           <p>파일이 너무 많아 새 파일은 만들 수 없어요</p>

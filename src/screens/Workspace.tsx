@@ -8,14 +8,24 @@ import { AuthError, type GitHub } from '../github/client'
 import type { Draft, SavedWorkspace } from '../store/db'
 import type { DraftSession } from '../store/session'
 import { newPathError, rememberOpenFile } from '../store/workspace'
+import { Changes, ChangesButton, useCommit } from './Changes'
 import { FileList, fileName, Unsynced } from './FileList'
 import { errorText, Notice } from './Notice'
+import { useBackToClose } from './useBackToClose'
 import { useLatestJob } from './useLatestJob'
 
 type Content = { path: string; mode: string; baseText: string | null; text: string }
 
 /** 편집기에 열린 파일. 자동 저장을 파일마다 따로 두어, 늦게 온 입력도 제 파일에 저장된다 */
-type OpenFile = { path: string; text: string; autosave: ReturnType<typeof createAutosave> }
+type OpenFile = {
+  path: string
+  text: string
+  autosave: ReturnType<typeof createAutosave>
+  /** 같은 파일이어도 되돌린 뒤에는 편집기를 새로 만든다 */
+  editorKey: number
+  /** 되돌리는 중이거나 되돌린 파일이다. 되돌렸으면 true가 된다 */
+  undone?: Promise<boolean>
+}
 
 interface WorkspaceProps {
   gh: GitHub
@@ -54,29 +64,34 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   const [opening, setOpening] = useState(false)
   const [failure, setFailure] = useState<{ text: string; retryPath?: string } | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
+  const [changesOpen, setChangesOpen] = useState(false)
+  const closeChanges = useBackToClose(changesOpen, () => setChangesOpen(false))
+  const commit = useCommit({ gh, session, flush, onCommitted: refreshDrafts, onAuthError })
 
   useEffect(() => {
-    refreshDrafts()
+    void refreshDrafts()
     if (initialPath !== null) void openFile(initialPath)
   }, [])
 
   // 파일을 바꾸거나 화면을 떠나면 그 파일의 자동 저장을 끝낸다
   useEffect(() => () => file?.autosave.dispose(), [file])
 
-  function refreshDrafts() {
+  function refreshDrafts(): Promise<void> {
     // 못 읽으면 ●만 늦게 바뀐다. 저장은 이미 끝났다
-    session.drafts().then(setDrafts, () => {})
+    return session.drafts().then(setDrafts, () => {})
   }
 
-  async function save(path: string, text: string) {
+  async function save(file: OpenFile, text: string) {
+    // 되돌린 뒤에 온 저장은 버린 글이다. 되돌리지 못했으면 그대로 저장한다
+    if (file.undone && (await file.undone)) return
     try {
-      await session.save(path, text)
+      await session.save(file.path, text)
     } catch (e) {
       setSaveFailed(true)
       throw e
     }
     setSaveFailed(false)
-    refreshDrafts()
+    void refreshDrafts()
   }
 
   /** 열린 파일을 저장한다. false면 그 내용은 편집기에만 있으므로 파일을 떠나면 안 된다 */
@@ -96,8 +111,13 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     return startJob()
   }
 
+  function makeOpenFile(path: string, text: string, editorKey = 0): OpenFile {
+    const file: OpenFile = { path, text, editorKey, autosave: createAutosave((latest) => save(file, latest)) }
+    return file
+  }
+
   function show({ path, text }: Content): OpenFile {
-    const next = { path, text, autosave: createAutosave((latest) => save(path, latest)) }
+    const next = makeOpenFile(path, text)
     // 저장이 끝난 바로 그때 바꾼다. 미루면 그 틈에 친 글자가 저장에 실패했을 때 남은 곳이 없다
     flushSync(() => {
       setFile(next)
@@ -192,6 +212,51 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     else setListOpen(false)
   }
 
+  async function openChanges() {
+    const isStale = cancelOpening()
+    const saved = await flush()
+    if (isStale()) return
+    if (!saved) return setListOpen(false)
+    try {
+      const drafts = await session.drafts()
+      if (isStale()) return
+      setDrafts(drafts)
+      commit.suggestName()
+      setChangesOpen(true)
+      // 첫 파일을 여는 중이었으면 닫았을 때 보여줄 것이 목록뿐이다
+      if (!file) setListOpen(true)
+    } catch (e) {
+      if (isStale()) return
+      setListOpen(true)
+      setFailure({ text: errorText(e) })
+    }
+  }
+
+  /** 초안을 지운다. 열려 있으면 편집기도 원래 내용으로 바꾸고, 새 파일이면 닫는다 */
+  async function undo(path: string) {
+    const draft = (await session.drafts()).find((d) => d.path === path)
+    if (draft) {
+      const discarded = session.discard(path)
+      const opened = file?.path === path ? file : null
+      if (opened) {
+        opened.undone = discarded.then(
+          () => true,
+          () => false,
+        )
+      }
+      await discarded
+      if (opened) {
+        const original = draft.baseText === null ? null : makeOpenFile(path, draft.baseText, opened.editorKey + 1)
+        // 그사이 다른 파일을 열었으면 그대로 둔다
+        setFile((current) => (current === opened ? original : current))
+        if (!original) setListOpen(true)
+        setSaveFailed(false)
+      }
+    }
+    await refreshDrafts()
+  }
+
+  const changesButton = <ChangesButton count={drafts.length} commit={commit} onClick={() => void openChanges()} />
   const loading = opening && <p role="status">불러오는 중이에요</p>
 
   return (
@@ -199,17 +264,24 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       {/* 목록이나 연결 화면에 가려지면 안 되므로 바깥에 둔다 */}
       {saveFailed && <Notice text="폰에 저장하지 못했어요. 이 화면을 닫지 마세요" onRetry={() => void flush()} />}
       <main className="workspace" hidden={hidden}>
-        <div className="open-file" inert={listOpen}>
+        <div className="open-file" inert={listOpen || changesOpen}>
           <header className="topbar">
             <button type="button" aria-label="파일 목록" onClick={openList}>
               ☰
             </button>
             {file && <h1>{fileName(file.path)}</h1>}
             {drafts.some((draft) => draft.path === file?.path) && <Unsynced />}
+            {changesButton}
           </header>
           {file && (
             <>
-              <Editor path={file.path} text={file.text} onChange={file.autosave.change} onView={setView} />
+              <Editor
+                key={file.editorKey}
+                path={file.path}
+                text={file.text}
+                onChange={file.autosave.change}
+                onView={setView}
+              />
               <KeyBar view={view} />
             </>
           )}
@@ -220,6 +292,9 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             workspace={session.workspace()}
             drafts={drafts}
             openPath={file?.path ?? null}
+            covered={changesOpen}
+            uploading={commit.locked}
+            changesButton={changesButton}
             onPick={(path) => void openFile(path)}
             onCreate={createFile}
             onChangeRepo={() => void changeRepo()}
@@ -233,6 +308,15 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
               />
             )}
           </FileList>
+        )}
+        {changesOpen && (
+          <Changes
+            branch={session.workspace().branch}
+            drafts={drafts}
+            commit={commit}
+            onUndo={undo}
+            onClose={closeChanges}
+          />
         )}
       </main>
     </>

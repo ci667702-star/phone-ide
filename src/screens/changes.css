@@ -1,0 +1,303 @@
+/* 고친 파일 수. 위쪽 줄과 파일 목록의 오른쪽 끝에 놓인다 */
+.changes-button {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  margin-left: auto;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--focus);
+  font: 16px / 1.5 var(--font-ui);
+  touch-action: manipulation;
+}
+
+.changes-button.uncommitted {
+  background: var(--unsynced);
+  color: var(--on-unsynced);
+}
+
+.file-actions {
+  display: flex;
+  align-items: center;
+}
+
+/* 편집기와 목록을 덮는다. 화면 키보드가 뜨면 자리가 없으므로 아무것도 붙박아 두지 않고 통째로 스크롤한다 */
+.changes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  /* 더 당겨도 페이지가 새로고침되지 않는다. 새로고침하면 올리는 중인 커밋이 끊긴다 */
+  overscroll-behavior: contain;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px / 1.5 var(--font-ui);
+  word-break: keep-all;
+}
+
+.changes p {
+  margin: 0;
+}
+
+.changes button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--focus);
+  font: inherit;
+  touch-action: manipulation;
+}
+
+.changes button:disabled {
+  opacity: 0.5;
+}
+
+.changes :focus-visible,
+.changes-button:focus-visible {
+  outline: 2px solid var(--focus);
+  /* 화면 가장자리에 붙은 버튼에서도 잘리지 않는다 */
+  outline-offset: -2px;
+}
+
+.changes > header {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 16px 0 4px;
+}
+
+.changes > header button {
+  color: var(--ink);
+}
+
+.changes h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.changes .no-changes {
+  padding: 8px 16px;
+  color: var(--soft);
+}
+
+.changes ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.changes li {
+  border-top: 1px solid var(--line);
+}
+
+.change-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+}
+
+.changes .change-name {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 4px 8px 16px;
+  color: var(--ink);
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.change-name span {
+  display: block;
+}
+
+.changes .file-folder,
+.change-size {
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.change-size {
+  flex: none;
+}
+
+.changes .quiet {
+  flex: none;
+  color: var(--soft);
+}
+
+.changes .danger {
+  flex: none;
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.undo-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 0 4px 0 16px;
+}
+
+.undo-check p {
+  flex: 1;
+}
+
+.undo-check [role='alert'] {
+  flex-basis: 100%;
+  padding-bottom: 8px;
+}
+
+.changes [role='alert'] {
+  color: var(--danger);
+}
+
+/* 긴 줄은 이 안에서만 옆으로 스크롤된다 */
+.diff {
+  overflow-x: auto;
+  background: var(--surface);
+  font: 16px / 1.5 var(--font-code);
+}
+
+.diff table {
+  min-width: 100%;
+  border-collapse: collapse;
+}
+
+.diff td {
+  padding: 0 16px 0 0;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.diff td:first-child {
+  width: 1px;
+  padding: 0 8px;
+  color: var(--soft);
+  font-size: 12px;
+  text-align: right;
+}
+
+.diff .added {
+  background: var(--add-bg);
+  color: var(--add-ink);
+}
+
+.diff .removed {
+  background: var(--del-bg);
+  color: var(--del-ink);
+}
+
+.diff .added td:first-child,
+.diff .removed td:first-child {
+  color: inherit;
+}
+
+.diff .note {
+  color: var(--soft);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+/* 그대로인 줄을 건너뛴 자리 */
+.diff .after-gap td {
+  border-top: 1px solid var(--line);
+}
+
+.changes .no-diff {
+  padding: 8px 16px;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.commit-form {
+  padding: 24px 16px 32px;
+}
+
+.commit-form label {
+  overflow-wrap: anywhere;
+}
+
+.commit-form textarea,
+.commit-form input[type='text'] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.commit-form textarea {
+  margin: 4px 0 16px;
+  resize: vertical;
+}
+
+.commit-form [role='radiogroup'] label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.commit-form input[type='radio'] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--focus);
+}
+
+/* 라디오 버튼의 글자와 줄을 맞춘다 */
+.commit-form input[type='text'],
+.commit-form [role='radiogroup'] [role='alert'] {
+  width: calc(100% - 28px);
+  margin-left: 28px;
+}
+
+.commit-form :is(textarea, input):disabled {
+  color: var(--soft);
+}
+
+.changes .commit,
+.changes .primary {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin: 16px 0;
+  font-weight: 600;
+}
+
+.changes .commit {
+  background: var(--unsynced);
+  color: var(--on-unsynced);
+}
+
+/* 주황은 아직 깃허브에 없는 것에만 쓴다. 커밋할 것이 없으면 남지 않는다 */
+.changes .commit:disabled {
+  background: var(--line);
+  color: var(--soft);
+  opacity: 1;
+}
+
+.changes .primary {
+  background: var(--focus);
+  color: var(--paper);
+}
+
+.pull-request a {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--focus);
+}
