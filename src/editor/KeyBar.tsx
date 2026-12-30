@@ -1,7 +1,8 @@
-import { cursorCharLeft, cursorCharRight, indentMore, undo } from '@codemirror/commands'
+import { cursorCharLeft, indentMore, undo } from '@codemirror/commands'
 import { indentUnit } from '@codemirror/language'
 import type { EditorView } from '@codemirror/view'
 import type { SyntheticEvent } from 'react'
+import { cursorRight } from './trailingCR'
 
 // 'input.type'이어야 '}'를 칠 때 키보드로 친 것처럼 다시 들여써진다
 function type(view: EditorView, text: string) {
@@ -17,7 +18,7 @@ const keys: { face: string; label?: string; run(view: EditorView): void }[] = [
   { face: 'Tab', label: '들여쓰기', run: tab },
   ...['{', '}', '(', ')', ';', '"'].map((face) => ({ face, run: (view: EditorView) => type(view, face) })),
   { face: '←', label: '왼쪽으로', run: cursorCharLeft },
-  { face: '→', label: '오른쪽으로', run: cursorCharRight },
+  { face: '→', label: '오른쪽으로', run: cursorRight },
   { face: '↶', label: '되돌리기', run: undo },
 ]
 

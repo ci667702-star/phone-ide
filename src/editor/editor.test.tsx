@@ -1,3 +1,4 @@
+import { cursorLineBoundaryForward, deleteCharBackward } from '@codemirror/commands'
 import { ensureSyntaxTree, indentUnit, language } from '@codemirror/language'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
@@ -15,6 +16,9 @@ Object.defineProperty(HTMLStyleElement.prototype, 'textContent', {
     textContent.set!.call(this, css.replaceAll('--scroll-offset: ;', ''))
   },
 })
+
+// jsdom에는 글자 위치를 묻는 API가 없다(줄 끝으로 이동할 때 쓴다)
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 
 let views: EditorView[] = []
 afterEach(() => {
@@ -57,6 +61,103 @@ describe('줄바꿈', () => {
   ])('%s', (_, text, pasted, expected) => {
     const onChange = vi.fn()
     paste(open('a.txt', text, onChange), pasted)
+    expect(onChange).toHaveBeenLastCalledWith(expected)
+  })
+})
+
+describe('줄바꿈이 섞인 파일의 줄 끝', () => {
+  function mixed(text = 'ab\r\nc\n') {
+    const onChange = vi.fn()
+    const view = open('a.txt', text, onChange)
+    const put = (anchor: number) => view.dispatch({ selection: { anchor }, userEvent: 'select.pointer' })
+    const type = (s: string) => view.dispatch(view.state.replaceSelection(s), { userEvent: 'input.type' })
+    return { view, onChange, put, type }
+  }
+
+  test('줄 끝을 눌러 친 글자는 \\r 앞에 들어간다', () => {
+    const { onChange, put, type } = mixed()
+    put(3)
+    type('x')
+    expect(onChange).toHaveBeenLastCalledWith('abx\r\nc\n')
+  })
+
+  test('커서가 이미 줄 끝에 있을 때 다시 눌러도 다음 줄로 가지 않는다', () => {
+    const { view, put } = mixed()
+    put(2)
+    put(3)
+    expect(cursor(view)).toBe(2)
+  })
+
+  test('End 키', () => {
+    const { view, onChange, type } = mixed()
+    cursorLineBoundaryForward(view)
+    expect(cursor(view)).toBe(2)
+    cursorLineBoundaryForward(view)
+    expect(cursor(view)).toBe(2)
+    type('x')
+    expect(onChange).toHaveBeenLastCalledWith('abx\r\nc\n')
+  })
+
+  test('기호줄의 →는 다음 줄 처음으로, ←는 보이는 줄 끝으로', () => {
+    const { view, put } = mixed()
+    put(2)
+    render(<KeyBar view={view} />)
+    press('오른쪽으로')
+    expect(cursor(view)).toBe(4)
+    press('왼쪽으로')
+    expect(cursor(view)).toBe(2)
+  })
+
+  test('키보드의 → 키도 다음 줄로 간다', () => {
+    const { view, put } = mixed()
+    put(2)
+    fireEvent.keyDown(view.contentDOM, { key: 'ArrowRight', keyCode: 39 })
+    expect(cursor(view)).toBe(4)
+  })
+
+  test('줄 끝의 Backspace는 보이는 글자를 지운다', () => {
+    const { view, onChange, put } = mixed()
+    put(3)
+    deleteCharBackward(view)
+    expect(onChange).toHaveBeenLastCalledWith('a\r\nc\n')
+  })
+
+  test('마지막 줄이 홀로 있는 \\r로 끝나는 파일', () => {
+    const { view, onChange, put, type } = mixed('a\nb\r')
+    put(view.state.doc.length)
+    expect(cursor(view)).toBe(3)
+    render(<KeyBar view={view} />)
+    press('오른쪽으로')
+    expect(cursor(view)).toBe(3)
+    type('x')
+    expect(onChange).toHaveBeenLastCalledWith('a\nbx\r')
+  })
+
+  test('커서를 고쳐도 위아래 이동이 기억하는 열은 남는다', () => {
+    const { view } = mixed()
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(3, -1, undefined, 80)]) })
+    expect(cursor(view)).toBe(2)
+    expect(view.state.selection.main.goalColumn).toBe(80)
+  })
+
+  test('선택 영역은 그대로 둔다', () => {
+    const { view } = mixed()
+    view.dispatch({ selection: { anchor: 0, head: 3 } })
+    expect(view.state.selection.main.head).toBe(3)
+  })
+
+  test.each([
+    ['LF 파일', 'ab\nc\n', 'abx\nc\n', 3],
+    ['CRLF 파일', 'ab\r\nc\r\n', 'abx\r\nc\r\n', 3],
+  ])('%s은 그대로 동작한다', (_, text, expected, nextLine) => {
+    const { view, onChange, put, type } = mixed(text)
+    put(2)
+    render(<KeyBar view={view} />)
+    press('오른쪽으로')
+    expect(cursor(view)).toBe(nextLine)
+    press('왼쪽으로')
+    expect(cursor(view)).toBe(2)
+    type('x')
     expect(onChange).toHaveBeenLastCalledWith(expected)
   })
 })

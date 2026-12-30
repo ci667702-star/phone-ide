@@ -9,6 +9,7 @@ import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } f
 import { classHighlighter } from '@lezer/highlight'
 import { useLayoutEffect, useRef } from 'react'
 import { detectEol } from '../lib/text'
+import { trailingCR } from './trailingCR'
 
 // 색은 CSS가 입힌다
 const structure = EditorView.theme({
@@ -51,10 +52,12 @@ function detectIndentUnit(path: string, text: string): string {
 }
 
 export function createEditorState(path: string, text: string, onChange: (text: string) => void): EditorState {
+  const eol = detectEol(text)
   return EditorState.create({
     doc: text,
     extensions: [
-      EditorState.lineSeparator.of(detectEol(text)),
+      EditorState.lineSeparator.of(eol),
+      eol === '\n' && text.includes('\r') ? trailingCR : [],
       // 붙여넣은 글의 줄바꿈이 달라도 파일의 것으로 맞춘다
       EditorView.clipboardInputFilter.of((pasted, state) => pasted.replace(/\r\n?|\n/g, state.lineBreak)),
       lineNumbers(),
