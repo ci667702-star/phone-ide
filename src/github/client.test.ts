@@ -178,6 +178,7 @@ test('loadTree는 blob만 돌려주고 mode를 보존한다', async () => {
       { path: 'gradlew', sha: 's2', mode: '100755', size: 10 },
       { path: 'src/a.ts', sha: 's4', mode: '100644', size: 0 },
     ],
+    blocked: ['lib'],
   })
   expect(calls.map((c) => c.url)).toEqual([
     `${API}/repos/me/a/git/ref/heads/feat/a%23b`,
@@ -186,13 +187,15 @@ test('loadTree는 blob만 돌려주고 mode를 보존한다', async () => {
   ])
 })
 
-test('심볼릭 링크(120000)는 목록에서 뺀다', async () => {
+test('심볼릭 링크(120000)는 목록에서 빼고 blocked에 담는다', async () => {
   const { fn } = fakeFetch(
     json({ object: { sha: 'h' } }),
     json({ tree: { sha: 't' } }),
     json({ truncated: false, tree: [{ path: 'link', mode: '120000', type: 'blob', sha: 's', size: 3 }] }),
   )
-  expect((await createGitHub('t', fn).loadTree('me/a', 'main')).entries).toEqual([])
+  const { entries, blocked } = await createGitHub('t', fn).loadTree('me/a', 'main')
+  expect(entries).toEqual([])
+  expect(blocked).toEqual(['link'])
 })
 
 test('1048577바이트 파일은 요청 없이 too-large', async () => {

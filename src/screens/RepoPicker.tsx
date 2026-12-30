@@ -1,0 +1,134 @@
+import { useEffect, useState } from 'react'
+import { AuthError, type GitHub, type Repo } from '../github/client'
+import type { SavedWorkspace } from '../store/db'
+import { openWorkspace } from '../store/workspace'
+import { errorText, Notice } from './Notice'
+import { useLatestJob } from './useLatestJob'
+
+interface RepoPickerProps {
+  gh: GitHub
+  /** 연결하면서 이미 받은 목록. null이면 여기서 받는다 */
+  repos: Repo[] | null
+  /** 마지막 작업 공간을 열지 못한 까닭 */
+  message?: string
+  onOpen(workspace: SavedWorkspace): void
+  onAuthError(): void
+  onLogout(): Promise<void>
+}
+
+export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, onLogout }: RepoPickerProps) {
+  const startJob = useLatestJob()
+  const [repos, setRepos] = useState(received)
+  const [query, setQuery] = useState('')
+  const [picked, setPicked] = useState<{ repo: Repo; branches: string[] } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<{ text: string; retry?: () => void } | null>(null)
+
+  async function attempt(job: (isStale: () => boolean) => Promise<void>) {
+    const isStale = startJob()
+    setBusy(true)
+    setFailure(null)
+    try {
+      await job(isStale)
+    } catch (e) {
+      if (isStale()) return
+      if (e instanceof AuthError) return onAuthError()
+      setFailure({ text: errorText(e), retry: () => void attempt(job) })
+    }
+    if (!isStale()) setBusy(false)
+  }
+
+  useEffect(() => {
+    if (received) return
+    void attempt(async (isStale) => {
+      const repos = await gh.listRepos()
+      if (!isStale()) setRepos(repos)
+    })
+  }, [])
+
+  async function open(repo: Repo, branch: string, isStale: () => boolean) {
+    const workspace = await openWorkspace(gh, repo, branch)
+    if (!isStale()) onOpen(workspace)
+  }
+
+  const pickRepo = (repo: Repo) =>
+    attempt(async (isStale) => {
+      const branches = await gh.listBranches(repo.fullName)
+      if (isStale()) return
+      if (branches.length === 0) return setFailure({ text: '아직 커밋이 없는 레포예요' })
+      if (branches.length === 1) return open(repo, branches[0], isStale)
+      const isDefault = (branch: string) => Number(branch === repo.defaultBranch)
+      setPicked({ repo, branches: [...branches].sort((a, b) => isDefault(b) - isDefault(a)) })
+    })
+
+  function backToRepos() {
+    startJob()
+    setBusy(false)
+    setFailure(null)
+    setPicked(null)
+  }
+
+  const needle = query.trim().toLowerCase()
+  const found = repos?.filter((repo) => repo.fullName.toLowerCase().includes(needle))
+
+  return (
+    <main className="repo-picker">
+      <header>
+        <h1>{picked ? picked.repo.fullName : '레포 고르기'}</h1>
+        {picked ? (
+          <button type="button" onClick={backToRepos}>
+            다른 레포 고르기
+          </button>
+        ) : (
+          <button type="button" onClick={() => void attempt(onLogout)}>
+            로그아웃
+          </button>
+        )}
+      </header>
+      {message && !picked && <Notice text={message} />}
+      {failure && <Notice text={failure.text} onRetry={failure.retry} />}
+      {busy && <p role="status">불러오는 중이에요</p>}
+      {picked ? (
+        <>
+          <p>브랜치를 골라 주세요</p>
+          <ul className="branches">
+            {picked.branches.map((branch) => (
+              <li key={branch}>
+                <button type="button" onClick={() => void attempt((isStale) => open(picked.repo, branch, isStale))}>
+                  {branch}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : repos?.length === 0 ? (
+        <p>토큰으로 열 수 있는 레포가 없어요. 토큰을 만들 때 레포를 골랐는지 확인해 주세요</p>
+      ) : (
+        found && (
+          <>
+            <input
+              type="search"
+              aria-label="레포 이름 검색"
+              placeholder="레포 이름 검색"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <ul className="repos">
+              {found.map((repo) => (
+                <li key={repo.fullName}>
+                  <button type="button" onClick={() => void pickRepo(repo)}>
+                    {repo.fullName}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {found.length === 0 && <p>맞는 레포가 없어요</p>}
+          </>
+        )
+      )}
+    </main>
+  )
+}

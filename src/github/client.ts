@@ -2,7 +2,14 @@ import { decodeBase64Text } from '../lib/text'
 
 export type Repo = { fullName: string; defaultBranch: string; private: boolean }
 export type Entry = { path: string; sha: string; mode: string; size: number }
-export type Tree = { headSha: string; treeSha: string; entries: Entry[]; truncated: boolean }
+export type Tree = {
+  headSha: string
+  treeSha: string
+  entries: Entry[]
+  /** 심볼릭 링크와 서브모듈의 경로. 편집은 못 하지만 새 파일이 덮어쓰면 안 된다 */
+  blocked: string[]
+  truncated: boolean
+}
 export type FileResult = { kind: 'text'; text: string } | { kind: 'binary' } | { kind: 'too-large' }
 
 export class AuthError extends Error {}
@@ -110,7 +117,8 @@ export function createGitHub(token: string, fetchFn: typeof fetch = fetch): GitH
       const entries = tree.tree
         .filter((e) => e.type === 'blob' && e.mode !== '120000')
         .map(({ path, sha, mode, size }) => ({ path, sha, mode, size }))
-      return { headSha, treeSha, entries, truncated: tree.truncated }
+      const blocked = tree.tree.filter((e) => e.type === 'commit' || e.mode === '120000').map((e) => e.path)
+      return { headSha, treeSha, entries, blocked, truncated: tree.truncated }
     },
 
     async readFile(repo, entry) {

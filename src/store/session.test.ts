@@ -6,7 +6,7 @@ const main: SavedWorkspace = {
   repo: 'me/app',
   branch: 'main',
   defaultBranch: 'main',
-  tree: { headSha: 'c1', treeSha: 't1', entries: [], truncated: false },
+  tree: { headSha: 'c1', treeSha: 't1', entries: [], blocked: [], truncated: false },
 }
 const next: SavedWorkspace = { ...main, branch: 'phone/x', tree: { ...main.tree, headSha: 'c2', treeSha: 't2' } }
 // 저장할 수 없는 값이라 settleCommit이 실패한다

@@ -43,6 +43,7 @@ const ws: SavedWorkspace = {
   tree: {
     headSha: 'oldcommit',
     treeSha: 'oldtree',
+    blocked: ['lib'],
     truncated: false,
     entries: [
       { path: 'README.md', sha: 'r', mode: '100644', size: 3 },
@@ -192,6 +193,7 @@ describe('commitDrafts', () => {
       tree: {
         headSha: 'newcommit',
         treeSha: 'newtree',
+        blocked: ['lib'],
         truncated: false,
         entries: [
           { path: 'README.md', sha: 'blob1', mode: '100644', size: 6 },

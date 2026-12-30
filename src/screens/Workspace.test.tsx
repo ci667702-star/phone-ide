@@ -1,0 +1,111 @@
+// 앱 전체로는 만들 수 없거나 때를 맞추기 어려운 순서를, 세션을 직접 만들어 확인한다
+import { EditorView } from '@codemirror/view'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createFakeGitHub } from '../../dev/fakeGitHub'
+import type { FileResult, GitHub } from '../github/client'
+import { listDrafts, putDraft, type Draft, type SavedWorkspace } from '../store/db'
+import { createDraftSession, type DraftSession } from '../store/session'
+import { openWorkspace } from '../store/workspace'
+import { Workspace } from './Workspace'
+
+const apco = { fullName: 'me/apco', defaultBranch: 'main' }
+
+function show(gh: GitHub, session: DraftSession, initialPath: string | null, onChangeRepo = () => {}) {
+  render(
+    <Workspace
+      gh={gh}
+      session={session}
+      initialPath={initialPath}
+      hidden={false}
+      onAuthError={() => {}}
+      onChangeRepo={onChangeRepo}
+    />,
+  )
+}
+
+const tap = async (name: string) => userEvent.click(await screen.findByRole('button', { name }))
+const editor = () => EditorView.findFromDOM(screen.getByRole('textbox', { name: '코드 편집기' }))!
+const shownText = () => editor().state.sliceDoc()
+
+/** 앱이 하던 일을 마칠 틈을 준다 */
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
+
+test('읽는 사이에 커밋이 정리되면 옛 내용을 버리고 새 커밋에서 다시 읽는다', async () => {
+  const gh = createFakeGitHub({
+    'me/apco': {
+      main: { 'A.java': '옛 내용', 'B.java': 'b' },
+      'phone/x': { 'A.java': '커밋된 내용', 'B.java': 'bb' },
+    },
+  })
+  const main = await openWorkspace(gh, apco, 'main')
+  const next: SavedWorkspace = { ...main, branch: 'phone/x', tree: await gh.loadTree('me/apco', 'phone/x') }
+  const committed: Draft = {
+    repo: 'me/apco',
+    branch: 'main',
+    path: 'B.java',
+    mode: '100644',
+    baseText: 'b',
+    text: 'bb',
+  }
+  await putDraft(committed)
+  const session = createDraftSession(main)
+  let arrive!: (result: FileResult) => void
+  const readFile = vi
+    .spyOn(gh, 'readFile')
+    .mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)))
+
+  show(gh, session, null)
+  await tap('A.java')
+  await waitFor(() => expect(readFile).toHaveBeenCalledTimes(1))
+  await session.settle([committed], next)
+  arrive({ kind: 'text', text: '옛 내용' })
+
+  await waitFor(() => expect(shownText()).toBe('커밋된 내용'))
+  editor().dispatch({ changes: { from: 0, insert: 'x' } })
+  window.dispatchEvent(new Event('pagehide'))
+  await screen.findByRole('img', { name: '커밋 안 됨' })
+  expect(await listDrafts('me/apco', 'phone/x')).toEqual([
+    { ...committed, branch: 'phone/x', path: 'A.java', baseText: '커밋된 내용', text: 'x커밋된 내용' },
+  ])
+  expect(await listDrafts('me/apco', 'main')).toEqual([])
+})
+
+describe('저장이 오래 걸릴 때', () => {
+  let finishSaving: () => void
+  let onChangeRepo: () => void
+
+  // A.java를 고치고 목록을 열었는데, 그 저장이 아직 끝나지 않았다
+  beforeEach(async () => {
+    const gh = createFakeGitHub({ 'me/apco': { main: { 'A.java': 'a', 'B.java': 'b' } } })
+    const session = createDraftSession(await openWorkspace(gh, apco, 'main'))
+    vi.spyOn(session, 'save').mockReturnValueOnce(new Promise((resolve) => (finishSaving = resolve)))
+    onChangeRepo = vi.fn()
+    show(gh, session, 'A.java', onChangeRepo)
+    await waitFor(() => expect(shownText()).toBe('a'))
+    editor().dispatch({ changes: { from: 1, insert: '1' } })
+    await tap('파일 목록')
+  })
+
+  test.each(['B.java', '레포 바꾸기'])('기다리는 동안 목록을 닫으면 떠나지 않는다: %s', async (leave) => {
+    await tap(leave)
+    await settle()
+    await tap('닫기')
+    finishSaving()
+    await settle()
+    expect(shownText()).toBe('a1')
+    expect(onChangeRepo).not.toHaveBeenCalled()
+  })
+
+  test('저장이 끝나는 바로 그때 바꾼다. 그 틈에 친 글자는 저장에 실패하면 남는 곳이 없다', async () => {
+    await tap('B.java')
+    await settle()
+    expect(shownText()).toBe('a1')
+    await act(async () => {
+      finishSaving()
+      // 마이크로태스크만 지나가게 한다. 사용자의 입력은 이 사이에 끼어들 수 없다
+      for (let i = 0; i < 100; i++) await null
+      expect(shownText()).toBe('b')
+    })
+  })
+})

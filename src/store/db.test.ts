@@ -19,7 +19,7 @@ const next: SavedWorkspace = {
   repo: 'me/app',
   branch: 'phone/x',
   defaultBranch: 'main',
-  tree: { headSha: 'c2', treeSha: 't2', entries: [], truncated: false },
+  tree: { headSha: 'c2', treeSha: 't2', entries: [], blocked: [], truncated: false },
 }
 // 지금 브랜치에 바로 커밋한 경우
 const same: SavedWorkspace = { ...next, branch: 'main' }

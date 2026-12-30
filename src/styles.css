@@ -1,0 +1,52 @@
+/* 앱이 동작하는 데 필요한 것만 있다. 모양은 아직 입히지 않았다 */
+
+/* display를 정한 요소도 hidden이면 숨는다 */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+.workspace {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.open-file {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.editor {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 편집기를 덮는다. 줄만 스크롤되어 오류와 검색 칸은 늘 보인다 */
+.file-list {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: Canvas;
+}
+
+.file-rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.file-folder {
+  display: block;
+}
