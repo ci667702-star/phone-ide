@@ -1,0 +1,249 @@
+import { ensureSyntaxTree, indentUnit, language } from '@codemirror/language'
+import { EditorSelection, EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import { createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { createEditorState, Editor } from './Editor'
+import { KeyBar } from './KeyBar'
+
+// CodeMirror 기본 테마의 빈 값('--scroll-offset: ;')은 올바른 CSS지만 jsdom이 읽지 못한다
+const textContent = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!
+Object.defineProperty(HTMLStyleElement.prototype, 'textContent', {
+  configurable: true,
+  get: textContent.get,
+  set(css: string) {
+    textContent.set!.call(this, css.replaceAll('--scroll-offset: ;', ''))
+  },
+})
+
+let views: EditorView[] = []
+afterEach(() => {
+  views.forEach((v) => v.destroy())
+  views = []
+})
+
+function open(path: string, text: string, onChange: (text: string) => void = () => {}) {
+  const view = new EditorView({ state: createEditorState(path, text, onChange), parent: document.body })
+  views.push(view)
+  return view
+}
+
+function paste(view: EditorView, text: string) {
+  const event = createEvent.paste(view.contentDOM)
+  Object.defineProperty(event, 'clipboardData', {
+    value: { getData: (type: string) => (type === 'text/plain' ? text : '') },
+  })
+  fireEvent(view.contentDOM, event)
+}
+
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const cursor = (view: EditorView) => view.state.selection.main.head
+
+describe('줄바꿈', () => {
+  test.each([
+    ['CRLF 유지', 'a\r\nb\r\n', 'xa\r\nb\r\n'],
+    ['섞인 줄바꿈 유지', 'a\r\nb\n', 'xa\r\nb\n'],
+    ['LF 유지', 'a\nb\n', 'xa\nb\n'],
+  ])('%s', (_, text, expected) => {
+    const onChange = vi.fn()
+    const view = open('a.txt', text, onChange)
+    view.dispatch({ changes: { from: 0, insert: 'x' } })
+    expect(onChange).toHaveBeenLastCalledWith(expected)
+  })
+
+  test.each([
+    ['CRLF 파일에 LF를 붙여넣기', 'a\r\n', '1\n2\r3\r\n', '1\r\n2\r\n3\r\na\r\n'],
+    ['LF 파일에 CRLF를 붙여넣기', 'a\n', '1\r\n2\r3\n', '1\n2\n3\na\n'],
+  ])('%s', (_, text, pasted, expected) => {
+    const onChange = vi.fn()
+    paste(open('a.txt', text, onChange), pasted)
+    expect(onChange).toHaveBeenLastCalledWith(expected)
+  })
+})
+
+describe('들여쓰기 단위', () => {
+  test.each([
+    ['탭', 'A.java', 'class A {\n\tint x;\n}', '\t'],
+    ['공백 2칸', 'A.java', 'class A {\n  int x;\n}', '  '],
+    ['공백 4칸', 'a.js', 'if (a) {\n    b()\n}', '    '],
+    ['CRLF 파일', 'a.js', 'if (a) {\r\n    b()\r\n}', '    '],
+    ['Javadoc 줄은 건너뛴다', 'A.java', '/**\n * 설명\n */\nclass A {\n    int x;\n}', '    '],
+    ['공백만 있는 줄은 건너뛴다', 'a.js', 'a\n    \n\tb', '\t'],
+    ['못 찾으면 자바는 4칸', 'A.JAVA', 'class A {}', '    '],
+    ['못 찾으면 나머지는 2칸', 'a.js', 'a()', '  '],
+    ['2칸도 4칸도 아니면 기본값', 'a.js', 'a(b,\n        c)', '  '],
+  ])('%s', (_, path, text, unit) => {
+    expect(createEditorState(path, text, () => {}).facet(indentUnit)).toBe(unit)
+  })
+})
+
+describe('언어', () => {
+  test.each([
+    ['A.java', 'java'],
+    ['a.JS', 'javascript'],
+    ['a.mjs', 'javascript'],
+    ['a.cjs', 'javascript'],
+    ['a.jsx', 'javascript'],
+    ['a.ts', 'typescript'],
+    ['a.tsx', 'typescript'],
+    ['a.html', 'html'],
+    ['a.HTM', 'html'],
+    ['a.css', 'css'],
+    ['a.md', undefined],
+    ['gradlew', undefined],
+    ['java', undefined],
+  ])('%s', (path, name) => {
+    expect(createEditorState(path, '', () => {}).facet(language)?.name).toBe(name)
+  })
+
+  test.each([
+    ['a.jsx', 'const a = <b />', 'JSXElement'],
+    ['a.tsx', 'const a: A = <b />', 'JSXElement'],
+    ['a.tsx', 'const a: A = <b />', 'TypeAnnotation'],
+    ['a.ts', 'const a: A = 1', 'TypeAnnotation'],
+  ])('%s 문법: %s → %s', (path, text, node) => {
+    const state: EditorState = createEditorState(path, text, () => {})
+    expect(ensureSyntaxTree(state, text.length, 1000)?.toString()).toContain(node)
+  })
+})
+
+describe('Editor', () => {
+  function setup(props: { path?: string; text?: string; strict?: boolean } = {}) {
+    let view: EditorView | null = null
+    const onView = vi.fn((v: EditorView | null) => (view = v))
+    const onChange = vi.fn()
+    const element = (path: string, text: string, change = onChange) => {
+      const editor = <Editor path={path} text={text} onChange={change} onView={onView} />
+      return props.strict ? <StrictMode>{editor}</StrictMode> : editor
+    }
+    const result = render(element(props.path ?? 'A.java', props.text ?? 'class A {}'))
+    return { ...result, element, onView, onChange, view: () => view! }
+  }
+
+  test('편집 화면의 속성: 이름, 자동 대문자와 맞춤법 검사 끄기, 16px, 문법 클래스', () => {
+    const { view } = setup()
+    const content = screen.getByRole('textbox', { name: '코드 편집기' })
+    expect(content).toBe(view().contentDOM)
+    expect(content.getAttribute('autocapitalize')).toBe('off')
+    expect(content.getAttribute('autocorrect')).toBe('off')
+    expect(content.getAttribute('spellcheck')).toBe('false')
+    expect(getComputedStyle(view().dom).fontSize).toBe('16px')
+    expect(content.querySelector('.tok-keyword')?.textContent).toBe('class')
+  })
+
+  test('text만 바뀌면 문서와 커서를 그대로 두고, 최신 onChange를 부른다', () => {
+    const { view, rerender, element, onView, onChange } = setup()
+    const first = view()
+    first.dispatch({ changes: { from: 0, insert: 'x' }, selection: { anchor: 1 } })
+    const latest = vi.fn()
+
+    rerender(element('A.java', '다른 내용', latest))
+    expect(view()).toBe(first)
+    expect(first.state.sliceDoc()).toBe('xclass A {}')
+    expect(cursor(first)).toBe(1)
+    expect(onView).toHaveBeenCalledTimes(1)
+
+    first.dispatch({ changes: { from: 0, insert: 'y' } })
+    expect(latest).toHaveBeenLastCalledWith('yxclass A {}')
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  test('path가 바뀌면 새 문서를 열고, 없어질 때 onView(null)', () => {
+    const { view, rerender, element, onView, unmount } = setup()
+    const first = view()
+    rerender(element('B.java', 'class B {}'))
+    expect(view()).not.toBe(first)
+    expect(view().state.sliceDoc()).toBe('class B {}')
+    expect(onView.mock.calls.map(([v]) => v === null)).toEqual([false, true, false])
+
+    unmount()
+    expect(onView).toHaveBeenLastCalledWith(null)
+  })
+
+  test('StrictMode에서도 편집기는 하나만 남는다', () => {
+    const { view, container } = setup({ strict: true })
+    expect(container.querySelectorAll('.cm-editor')).toHaveLength(1)
+    expect(container.contains(view().dom)).toBe(true)
+  })
+})
+
+describe('기호줄', () => {
+  function bar(path: string, text: string, anchor = 0, head = anchor) {
+    const view = open(path, text)
+    view.dispatch({ selection: EditorSelection.single(anchor, head) })
+    render(<KeyBar view={view} />)
+    return view
+  }
+
+  test('정해진 순서와 이름', () => {
+    bar('a.js', '')
+    const toolbar = screen.getByRole('toolbar', { name: '기호' })
+    expect(toolbar.className).toBe('keybar')
+    const buttons = screen.getAllByRole('button')
+    expect(buttons.map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
+      '들여쓰기', '{', '}', '(', ')', ';', '"', '왼쪽으로', '오른쪽으로', '되돌리기',
+    ])
+    expect(buttons.every((b) => b.className === 'keybar-key' && b.getAttribute('type') === 'button')).toBe(true)
+  })
+
+  test.each(['{', '}', '(', ')', ';', '"'])('%s는 커서 위치에 한 글자를 넣는다', (key) => {
+    const view = bar('a.js', 'ab', 1)
+    press(key)
+    expect(view.state.sliceDoc()).toBe(`a${key}b`)
+    expect(cursor(view)).toBe(2)
+  })
+
+  test('기호는 선택한 글자를 바꾼다', () => {
+    const view = bar('a.js', 'abc', 0, 2)
+    press(';')
+    expect(view.state.sliceDoc()).toBe(';c')
+  })
+
+  test('}를 넣으면 키보드로 친 것처럼 줄이 다시 들여써진다', () => {
+    const text = 'class A {\n    int x;\n    '
+    const view = bar('A.java', text, text.length)
+    press('}')
+    expect(view.state.sliceDoc()).toBe('class A {\n    int x;\n}')
+  })
+
+  test('Tab: 선택이 없으면 커서에 들여쓰기 한 단위', () => {
+    const view = bar('A.java', 'ab', 1)
+    press('들여쓰기')
+    expect(view.state.sliceDoc()).toBe('a    b')
+    expect(cursor(view)).toBe(5)
+  })
+
+  test('Tab: 선택이 있으면 선택한 줄들을 들여쓴다', () => {
+    const view = bar('a.js', 'a\nb\nc', 0, 3)
+    press('들여쓰기')
+    expect(view.state.sliceDoc()).toBe('  a\n  b\nc')
+  })
+
+  test('←와 →는 커서를 한 칸 옮기고 ↶는 되돌린다', () => {
+    const view = bar('a.js', 'abc', 1)
+    press('오른쪽으로')
+    expect(cursor(view)).toBe(2)
+    press('왼쪽으로')
+    expect(cursor(view)).toBe(1)
+    press('{')
+    press('되돌리기')
+    expect(view.state.sliceDoc()).toBe('abc')
+  })
+
+  test('기호줄을 눌러도 키보드가 닫히지 않고, 닫힌 키보드를 열지도 않는다', () => {
+    const view = bar('a.js', '')
+    const focus = vi.spyOn(view, 'focus')
+    for (const button of screen.getAllByRole('button')) {
+      expect(fireEvent.pointerDown(button)).toBe(false)
+      expect(fireEvent.mouseDown(button)).toBe(false)
+      fireEvent.click(button)
+    }
+    expect(focus).not.toHaveBeenCalled()
+    expect(view.hasFocus).toBe(false)
+  })
+
+  test('view가 없으면 모든 키가 꺼진다', () => {
+    render(<KeyBar view={null} />)
+    expect(screen.getAllByRole<HTMLButtonElement>('button').every((b) => b.disabled)).toBe(true)
+  })
+})

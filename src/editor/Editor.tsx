@@ -1,0 +1,113 @@
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { css } from '@codemirror/lang-css'
+import { html } from '@codemirror/lang-html'
+import { java } from '@codemirror/lang-java'
+import { javascript } from '@codemirror/lang-javascript'
+import { bracketMatching, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
+import { EditorState, type Extension } from '@codemirror/state'
+import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
+import { classHighlighter } from '@lezer/highlight'
+import { useLayoutEffect, useRef } from 'react'
+import { detectEol } from '../lib/text'
+
+// 색은 CSS가 입힌다
+const structure = EditorView.theme({
+  '&': { height: '100%', fontSize: '16px' }, // 16px보다 작으면 아이폰이 화면을 확대한다
+  '.cm-scroller': { overflow: 'auto', fontFamily: 'monospace' },
+})
+
+function languageFor(path: string): Extension {
+  const extension = /\.([^./]+)$/.exec(path)?.[1].toLowerCase()
+  switch (extension) {
+    case 'java':
+      return java()
+    case 'js':
+    case 'mjs':
+    case 'cjs':
+      return javascript()
+    case 'jsx':
+      return javascript({ jsx: true })
+    case 'ts':
+      return javascript({ typescript: true })
+    case 'tsx':
+      return javascript({ jsx: true, typescript: true })
+    case 'html':
+    case 'htm':
+      return html()
+    case 'css':
+      return css()
+    default:
+      return []
+  }
+}
+
+/** 파일에서 처음 들여쓴 코드 줄을 따른다 */
+function detectIndentUnit(path: string, text: string): string {
+  // Javadoc의 ' * ' 줄은 들여쓰기가 아니다
+  const indent = /^([ \t]+)(?=[^ \t\r\n*])/m.exec(text)?.[1]
+  if (indent?.startsWith('\t')) return '\t'
+  if (indent === '  ' || indent === '    ') return indent
+  return /\.java$/i.test(path) ? '    ' : '  '
+}
+
+export function createEditorState(path: string, text: string, onChange: (text: string) => void): EditorState {
+  return EditorState.create({
+    doc: text,
+    extensions: [
+      EditorState.lineSeparator.of(detectEol(text)),
+      // 붙여넣은 글의 줄바꿈이 달라도 파일의 것으로 맞춘다
+      EditorView.clipboardInputFilter.of((pasted, state) => pasted.replace(/\r\n?|\n/g, state.lineBreak)),
+      lineNumbers(),
+      history(),
+      drawSelection(),
+      highlightActiveLine(),
+      indentOnInput(),
+      bracketMatching(),
+      EditorView.lineWrapping,
+      keymap.of([...defaultKeymap, ...historyKeymap]),
+      syntaxHighlighting(classHighlighter),
+      indentUnit.of(detectIndentUnit(path, text)),
+      languageFor(path),
+      structure,
+      EditorView.contentAttributes.of({
+        'aria-label': '코드 편집기',
+        autocapitalize: 'off',
+        autocorrect: 'off',
+        spellcheck: 'false',
+      }),
+      EditorView.updateListener.of((update) => {
+        // doc.toString()은 줄바꿈을 '\n'으로 바꾼다
+        if (update.docChanged) onChange(update.state.sliceDoc())
+      }),
+    ],
+  })
+}
+
+interface EditorProps {
+  path: string
+  /** 처음 열 때와 path가 바뀔 때만 읽는다. 다시 읽히려면 key를 바꾼다 */
+  text: string
+  onChange(text: string): void
+  onView(view: EditorView | null): void
+}
+
+export function Editor(props: EditorProps) {
+  const host = useRef<HTMLDivElement>(null)
+  const latest = useRef(props)
+  // useLayoutEffect: 옛 파일의 편집기가 새 파일의 onChange를 부를 틈이 없어야 한다
+  useLayoutEffect(() => {
+    latest.current = props
+  })
+  useLayoutEffect(() => {
+    const view = new EditorView({
+      state: createEditorState(props.path, latest.current.text, (text) => latest.current.onChange(text)),
+      parent: host.current!,
+    })
+    latest.current.onView(view)
+    return () => {
+      latest.current.onView(null)
+      view.destroy()
+    }
+  }, [props.path])
+  return <div className="editor" ref={host} />
+}
