@@ -276,6 +276,8 @@ type Tree = { headSha: string; treeSha: string; entries: Entry[]; blocked: strin
   - `깃허브 오류`: `ApiError`면 `깃허브 요청에 실패했어요 (403)`처럼 상태 번호를, `NetworkError`면 `인터넷에 연결할 수 없어요`를 보여주고, 둘 다 다시 시도 버튼이 있다. 403과 404에는 `토큰이 이 레포를 허용하는지 확인해 주세요`를 덧붙인다. 그 밖의 오류는 `문제가 생겼어요`.
   - `저장 공간 유지 요청`: 연결되면 `navigator.storage.persist`를 한 번 부르고, 없는 브라우저에서도 동작한다.
   - `초안이 있으면 headSha를 고정한다`: 원격이 `c9`로 바뀌어도 `openWorkspace`는 저장된 `c1`을 돌려준다. 초안이 없으면 `c9`, 초안 없이 `NetworkError`면 저장된 작업 공간.
+  - `열기만 해서는 아무것도 쓰지 않는다`: `openWorkspace`는 읽기만 한다. 작업 공간은 `DraftSession`이 초안과 같은 순서로 저장한다. 열다가 그만둔 브랜치는 마지막 작업 공간이 되지 않고, 저장된 기준 커밋도 바꾸지 않는다.
+  - `저장 공간이 꽉 차도 열린다`: 쓰기가 모두 실패해도 저장해 둔 초안을 열어 볼 수 있다.
   - `편집 중 토큰이 만료돼도 초안이 남는다`: `AuthError` 뒤 새 토큰을 넣으면 같은 파일과 내용으로 돌아온다.
   - `바이너리와 큰 파일`: 각각 `편집할 수 없는 파일이에요`, `1MB가 넘어 열 수 없어요`.
   - `truncated`면 `파일이 너무 많아 일부만 보여요`.
@@ -289,7 +291,7 @@ type Tree = { headSha: string; treeSha: string; entries: Entry[]; blocked: strin
 - [ ] **Step 2:** `npx vitest run src/App.test.tsx` → FAIL.
 - [ ] **Step 3:** 구현한다. 연결 화면에는 필요한 권한 두 가지, 레포를 골라서 허용하라는 안내, 짧은 만료일 안내, `https://github.com/settings/personal-access-tokens/new` 링크를 둔다. 입력칸은 `type="password"`. `☰`를 누르면 경로 검색이 되는 파일 목록이 열린다. 파일을 바꾸기 전에 `flush()`를 기다린다.
   같은 명령 PASS. 커밋 `feat: 레포를 열고 편집하기`.
-- [ ] **Step 4:** 기호줄을 키보드 위에 붙인다. viewport 메타에 `interactive-widget=resizes-content`를 넣고, 아이폰은 `visualViewport`의 높이에 맞춘다. 실수로 당겨서 새로고침되지 않게 `overscroll-behavior: none`을 준다. 파일 목록이 열려 있을 때 폰의 뒤로 가기는 앱을 나가지 않고 목록을 닫는다.
+- [ ] **Step 4:** 기호줄을 키보드 위에 붙인다. viewport 메타에 `interactive-widget=resizes-content`를 넣고, 아이폰은 `visualViewport`의 높이에 맞춘다. 실수로 당겨서 새로고침되지 않게 `overscroll-behavior: none`을 준다. 파일 목록이 열려 있을 때 폰의 뒤로 가기는 앱을 나가지 않고 목록을 닫는다. 편집하다가 토큰이 만료돼 뜬 연결 화면과 `레포 바꾸기`로 연 레포 화면에서도 버튼이나 뒤로 가기로 편집하던 화면에 돌아간다. 그동안 편집기는 없애지 않고 숨겨 두므로 인터넷이 없어도 돌아갈 수 있다.
 - [ ] **Step 5:** 디자인을 입힌다. `dev/demo.html`은 가짜 깃허브로 앱을 띄운다. `npm run dev`로 360x740 화면에서 밝은 화면과 어두운 화면, 가로 스크롤이 없는지, 쓰자마자 새로고침해도 내용이 남는지 확인한다. 커밋 `feat: 폰 화면에 맞추기`.
 
 ### Task 7: 변경 확인, 커밋, PR
@@ -320,10 +322,11 @@ Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorks
 
 ### Task 8: 홈 화면 설치와 실제 확인
 
-**Files:** Modify `vite.config.ts`, `index.html` · Create `public/icon-192.png`, `public/icon-512.png`, `README.md`
+**Files:** Modify `vite.config.ts`, `index.html`, `src/App.tsx` · Create `src/useOnlyTab.ts`, `public/icon-192.png`, `public/icon-512.png`, `README.md` · Test `src/useOnlyTab.test.tsx`
 
 - [ ] **Step 1:** `vite-plugin-pwa`를 `registerType: 'prompt'`로 넣는다. 편집 중에 저절로 새로고침되지 않게 하려는 것이다. 앱 파일만 캐시하고 `api.github.com` 응답은 캐시하지 않는다. 새 버전 안내를 누르면 `flush()`를 기다린 뒤 새로고침한다.
-- [ ] **Step 2:** 빌드할 때만 CSP를 넣는다: `default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'`.
+  홈 화면 앱과 브라우저 탭은 같은 저장소를 쓴다. 옛 탭이 새로 쓴 코드를 덮지 않게, 한 번에 한 곳에서만 편집한다(`navigator.locks`). 나중에 연 쪽이 요청하면 먼저 연 쪽은 쓰던 글을 저장한 다음 잠금을 내주고, `다른 탭에서 열어서 여기서는 멈췄어요`와 `여기서 이어서 쓰기` 버튼을 보여준다. 나중에 연 쪽은 잠금을 얻은 뒤에 저장소를 읽는다. 1초 안에 내주지 않으면(브라우저가 재워 둔 탭) 빼앗는다(`steal`). 버튼은 새로고침해서 다시 이어받는다. `navigator.locks`가 없으면 그냥 동작한다.
+- [ ] **Step 2:** 빌드할 때만 CSP를 넣는다: `default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'`.
 - [ ] **Step 3:** `npm test`와 `npm run build`가 통과하고, `npm run preview`에서 콘솔에 CSP 오류가 없으며, 네트워크를 끊고 새로고침해도 앱이 열린다.
 - [ ] **Step 4:** 사용자에게 HTTPS로 올릴 곳과 시험용 레포를 확인받는다. 확인 없이 배포하거나 실제 레포에 커밋하지 않는다.
 - [ ] **Step 5:** 사용자가 폰에서 직접 토큰을 넣고 확인한다.
