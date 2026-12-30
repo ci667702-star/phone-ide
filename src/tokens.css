@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light dark;
+
+  --paper: #f6f8f9;
+  --surface: #ffffff;
+  --ink: #16242c;
+  --soft: #55666f;
+  --line: #dce3e7;
+  --tray: #cfd7dc;
+  --key: #ffffff;
+  --key-edge: #98a6ae;
+  /* 주황은 아직 깃허브에 없는 것에만 쓴다 */
+  --unsynced: #c2410c;
+  --on-unsynced: #ffffff;
+  --focus: #1d5fa6;
+  --danger: #b3261e;
+  --add-bg: #ddf3e4;
+  --add-ink: #14633a;
+  --del-bg: #fbe3e4;
+  --del-ink: #9b1c2b;
+  --code-keyword: #1d5fa6;
+  --code-string: #1b7050;
+  --code-comment: #61727b;
+  --code-number: #8a3fa0;
+  --code-type: #0b6a7d;
+  --code-meta: #6b5b00;
+
+  --font-ui: -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', Roboto, sans-serif;
+  --font-code: ui-monospace, 'SF Mono', 'Roboto Mono', monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #17262e;
+    --surface: #111e25;
+    --ink: #e3ebef;
+    --soft: #9db0ba;
+    --line: #2a3c46;
+    --tray: #1e2f38;
+    --key: #40545f;
+    --key-edge: #0a1216;
+    --unsynced: #ff9d66;
+    --on-unsynced: #2b1205;
+    --focus: #7db8f2;
+    --danger: #ffb4ab;
+    --add-bg: #143527;
+    --add-ink: #8fe0b0;
+    --del-bg: #43202a;
+    --del-ink: #ffb1b8;
+    --code-keyword: #86bdf5;
+    --code-string: #86d6b2;
+    --code-comment: #8c9fa9;
+    --code-number: #d7abe6;
+    --code-type: #74cbdc;
+    --code-meta: #d9c66b;
+  }
+}
