@@ -1,4 +1,4 @@
-import { cursorLineBoundaryForward, deleteCharBackward } from '@codemirror/commands'
+import { cursorLineBoundaryForward, deleteCharBackward, undo } from '@codemirror/commands'
 import { ensureSyntaxTree, indentUnit, language } from '@codemirror/language'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
@@ -144,6 +144,41 @@ describe('줄바꿈이 섞인 파일의 줄 끝', () => {
     const { view } = mixed()
     view.dispatch({ selection: { anchor: 0, head: 3 } })
     expect(view.state.selection.main.head).toBe(3)
+  })
+
+  test('다음 줄 처음의 Backspace는 \\r까지 지워 두 줄을 잇고, 되돌리면 그대로 돌아온다', () => {
+    const { view, onChange, put } = mixed()
+    put(4)
+    deleteCharBackward(view)
+    expect(onChange).toHaveBeenLastCalledWith('abc\n')
+    expect(cursor(view)).toBe(2)
+    undo(view)
+    expect(view.state.sliceDoc()).toBe('ab\r\nc\n')
+  })
+
+  test('보이는 줄 끝부터 다음 줄 처음까지 골라 지우고 되돌리기', () => {
+    const { view, onChange } = mixed()
+    view.dispatch({ selection: { anchor: 2, head: 4 } })
+    deleteCharBackward(view)
+    expect(onChange).toHaveBeenLastCalledWith('abc\n')
+    expect(cursor(view)).toBe(2)
+    undo(view)
+    expect(view.state.sliceDoc()).toBe('ab\r\nc\n')
+  })
+
+  test('줄바꿈만 골라 다른 글자로 바꿔도 \\r이 줄 가운데 남지 않는다', () => {
+    const { view, onChange, type } = mixed()
+    view.dispatch({ selection: { anchor: 3, head: 4 } })
+    type('x')
+    expect(onChange).toHaveBeenLastCalledWith('abxc\n')
+    expect(cursor(view)).toBe(3)
+  })
+
+  test('열 때부터 줄 가운데 있던 \\r은 그대로 둔다', () => {
+    const { onChange, put, type } = mixed('a\rb\r\nc\n')
+    put(0)
+    type('x')
+    expect(onChange).toHaveBeenLastCalledWith('xa\rb\r\nc\n')
   })
 
   test.each([
