@@ -1,0 +1,124 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import type { Tree } from '../github/client'
+
+export type Draft = {
+  repo: string
+  branch: string
+  path: string
+  mode: string
+  baseText: string | null // null = 새 파일
+  text: string
+}
+export type SavedWorkspace = { repo: string; branch: string; defaultBranch: string; tree: Tree }
+
+interface Schema extends DBSchema {
+  token: { key: string; value: string }
+  last: { key: string; value: [repo: string, branch: string] }
+  workspaces: { key: [string, string]; value: SavedWorkspace }
+  drafts: { key: [string, string, string]; value: Draft }
+}
+
+// token, last 저장소는 값이 하나뿐이다
+const ONLY = 'only'
+
+let connection: Promise<IDBPDatabase<Schema>> | undefined
+
+function open() {
+  connection ??= openDB<Schema>('phone-ide', 1, {
+    upgrade(db) {
+      db.createObjectStore('token')
+      db.createObjectStore('last')
+      db.createObjectStore('workspaces', { keyPath: ['repo', 'branch'] })
+      db.createObjectStore('drafts', { keyPath: ['repo', 'branch', 'path'] })
+    },
+    // 브라우저가 연결을 끊었거나 열지 못했으면 다음에 다시 연다
+    terminated() {
+      connection = undefined
+    },
+  }).catch((e: unknown) => {
+    connection = undefined
+    throw e
+  })
+  return connection
+}
+
+// 배열 키는 어떤 문자열보다 뒤라서, 이 범위는 [repo, branch, 아무 경로]만 담는다
+function draftsOf(repo: string, branch: string) {
+  return IDBKeyRange.bound([repo, branch], [repo, branch, []])
+}
+
+export async function getToken(): Promise<string | null> {
+  return (await (await open()).get('token', ONLY)) ?? null
+}
+
+export async function setToken(t: string): Promise<void> {
+  await (await open()).put('token', t, ONLY)
+}
+
+export async function clearToken(): Promise<void> {
+  await (await open()).delete('token', ONLY)
+}
+
+export async function saveWorkspace(w: SavedWorkspace): Promise<void> {
+  const tx = (await open()).transaction(['workspaces', 'last'], 'readwrite')
+  await tx.objectStore('workspaces').put(w)
+  await tx.objectStore('last').put([w.repo, w.branch], ONLY)
+  await tx.done
+}
+
+export async function getWorkspace(repo: string, branch: string): Promise<SavedWorkspace | null> {
+  return (await (await open()).get('workspaces', [repo, branch])) ?? null
+}
+
+export async function getLastWorkspace(): Promise<SavedWorkspace | null> {
+  const last = await (await open()).get('last', ONLY)
+  return last ? getWorkspace(...last) : null
+}
+
+export async function putDraft(d: Draft): Promise<void> {
+  const db = await open()
+  if (d.text === d.baseText) await db.delete('drafts', [d.repo, d.branch, d.path])
+  else await db.put('drafts', d)
+}
+
+export async function listDrafts(repo: string, branch: string): Promise<Draft[]> {
+  return (await open()).getAll('drafts', draftsOf(repo, branch))
+}
+
+export async function settleCommit(committed: Draft[], next: SavedWorkspace): Promise<void> {
+  const { repo, branch } = committed[0]
+  // 트랜잭션 안에서는 IndexedDB 요청만 기다린다. 다른 것을 기다리면 트랜잭션이 먼저 닫힌다
+  const tx = (await open()).transaction(['drafts', 'workspaces', 'last'], 'readwrite')
+  try {
+    const drafts = tx.objectStore('drafts')
+    const stored = new Map((await drafts.getAll(draftsOf(repo, branch))).map((d) => [d.path, d]))
+    const sent = new Map(committed.map((d) => [d.path, d]))
+
+    for (const draft of stored.values()) {
+      const committedText = sent.get(draft.path)?.text
+      // 같은 브랜치면 옛 키와 새 키가 같으므로 지우기가 먼저다
+      await drafts.delete([repo, branch, draft.path])
+      if (draft.text === committedText) continue
+      await drafts.put({ ...draft, branch: next.branch, baseText: committedText ?? draft.baseText })
+    }
+
+    // 보냈는데 저장소에 없으면, 커밋 중에 원래대로 되돌린 것이다
+    for (const d of committed) {
+      if (stored.has(d.path) || d.baseText === null) continue
+      await drafts.put({ ...d, branch: next.branch, baseText: d.text, text: d.baseText })
+    }
+
+    await tx.objectStore('workspaces').put(next)
+    await tx.objectStore('last').put([next.repo, next.branch], ONLY)
+    await tx.done
+  } catch (e) {
+    // put이 바로 던지면(DataCloneError 등) 트랜잭션이 저절로 취소되지 않아 앞의 변경이 남는다
+    tx.done.catch(() => {})
+    try {
+      tx.abort()
+    } catch {
+      // 이미 끝난 트랜잭션
+    }
+    throw e
+  }
+}

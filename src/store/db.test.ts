@@ -1,0 +1,177 @@
+import {
+  clearToken,
+  getLastWorkspace,
+  getToken,
+  getWorkspace,
+  listDrafts,
+  putDraft,
+  saveWorkspace,
+  setToken,
+  settleCommit,
+  type Draft,
+  type SavedWorkspace,
+} from './db'
+
+const d: Draft = { repo: 'me/app', branch: 'main', path: 'A.java', mode: '100644', baseText: 'a', text: 'b' }
+const next: SavedWorkspace = {
+  repo: 'me/app',
+  branch: 'phone/x',
+  defaultBranch: 'main',
+  tree: { headSha: 'c2', treeSha: 't2', entries: [], truncated: false },
+}
+// 지금 브랜치에 바로 커밋한 경우
+const same: SavedWorkspace = { ...next, branch: 'main' }
+
+test('저장한 것이 없으면 비어 있다', async () => {
+  expect(await getToken()).toBeNull()
+  expect(await getWorkspace('me/app', 'main')).toBeNull()
+  expect(await getLastWorkspace()).toBeNull()
+  expect(await listDrafts('me/app', 'main')).toEqual([])
+})
+
+test('작업 공간은 레포와 브랜치마다 남고, 마지막으로 저장한 것을 기억한다', async () => {
+  await saveWorkspace(same)
+  await saveWorkspace(next)
+  expect(await getWorkspace('me/app', 'main')).toEqual(same)
+  expect(await getWorkspace('me/app', 'phone/x')).toEqual(next)
+  expect(await getLastWorkspace()).toEqual(next)
+  await saveWorkspace(same)
+  expect(await getLastWorkspace()).toEqual(same)
+})
+
+test('원래 내용으로 되돌리면 초안이 사라진다', async () => {
+  await putDraft(d)
+  await putDraft({ ...d, text: 'a' })
+  expect(await listDrafts('me/app', 'main')).toEqual([])
+})
+
+test('빈 새 파일도 초안으로 남는다', async () => {
+  const empty = { ...d, baseText: null, text: '' }
+  await putDraft(empty)
+  expect(await listDrafts('me/app', 'main')).toEqual([empty])
+})
+
+test('초안은 경로순으로 나온다', async () => {
+  for (const path of ['src/b.ts', '한글.md', 'README.md', 'src/a.ts']) await putDraft({ ...d, path })
+  expect((await listDrafts('me/app', 'main')).map((x) => x.path)).toEqual([
+    'README.md',
+    'src/a.ts',
+    'src/b.ts',
+    '한글.md',
+  ])
+})
+
+test('이름이 앞부분만 같은 레포나 브랜치의 초안은 섞이지 않는다', async () => {
+  const all = [d, { ...d, branch: 'main2' }, { ...d, repo: 'me/app2' }]
+  for (const draft of all) await putDraft(draft)
+  for (const draft of all) expect(await listDrafts(draft.repo, draft.branch)).toEqual([draft])
+  expect(await listDrafts('me/ap', 'main')).toEqual([])
+  expect(await listDrafts('me/app', 'mai')).toEqual([])
+})
+
+test('커밋한 초안은 지워진다', async () => {
+  await putDraft(d)
+  await settleCommit([d], next)
+  expect(await listDrafts('me/app', 'main')).toEqual([])
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([])
+  expect(await getWorkspace('me/app', 'phone/x')).toEqual(next)
+  expect(await getLastWorkspace()).toEqual(next)
+})
+
+test('커밋 중에 더 쓴 내용은 새 브랜치로 옮겨진다', async () => {
+  await putDraft({ ...d, text: 'bc' })
+  await settleCommit([d], next)
+  expect(await listDrafts('me/app', 'main')).toEqual([])
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([{ ...d, branch: 'phone/x', baseText: 'b', text: 'bc' }])
+})
+
+test('커밋 중에 새로 고친 다른 파일은 그대로 새 브랜치로 옮겨진다', async () => {
+  const other = { ...d, path: 'B.java', baseText: 'x', text: 'y' }
+  const added = { ...d, path: 'C.java', baseText: null, text: '' }
+  await putDraft(d)
+  await putDraft(other)
+  await putDraft(added)
+  await settleCommit([d], next)
+  expect(await listDrafts('me/app', 'main')).toEqual([])
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([
+    { ...other, branch: 'phone/x' },
+    { ...added, branch: 'phone/x' },
+  ])
+})
+
+test('커밋 중에 원래대로 되돌린 파일은 되돌리는 초안이 된다', async () => {
+  await putDraft(d)
+  await putDraft({ ...d, text: 'a' })
+  await settleCommit([d], next)
+  expect(await listDrafts('me/app', 'main')).toEqual([])
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([{ ...d, branch: 'phone/x', baseText: 'b', text: 'a' }])
+})
+
+test('커밋 중에 버린 새 파일은 아무것도 남기지 않는다', async () => {
+  await settleCommit([{ ...d, baseText: null }], next)
+  expect(await listDrafts('me/app', 'main')).toEqual([])
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([])
+})
+
+test('지금 브랜치에 커밋해도 경우마다 똑같이 정리된다', async () => {
+  const sent = ['done', 'more', 'reverted', 'dropped'].map((path) => ({
+    ...d,
+    path,
+    baseText: path === 'dropped' ? null : 'a',
+  }))
+  const [done, more, reverted] = sent
+  const other = { ...d, path: 'other' }
+  await putDraft(done)
+  await putDraft({ ...more, text: 'bc' })
+  await putDraft(other)
+  await settleCommit(sent, same)
+  expect(await listDrafts('me/app', 'main')).toEqual([
+    { ...more, baseText: 'b', text: 'bc' },
+    other,
+    { ...reverted, baseText: 'b', text: 'a' },
+  ])
+  expect(await getLastWorkspace()).toEqual(same)
+})
+
+test('커밋 정리는 다른 레포와 브랜치의 초안을 건드리지 않는다', async () => {
+  const others = [
+    { ...d, branch: 'main2' },
+    { ...d, repo: 'me/app2' },
+  ]
+  for (const draft of [d, ...others]) await putDraft(draft)
+  await settleCommit([d], next)
+  for (const draft of others) expect(await listDrafts(draft.repo, draft.branch)).toEqual([draft])
+})
+
+test('커밋 정리와 동시에 시작한 입력도 사라지지 않는다', async () => {
+  await putDraft(d)
+  const settled = settleCommit([d], same)
+  const typed = putDraft({ ...d, baseText: 'b', text: 'bc' })
+  await Promise.all([settled, typed])
+  expect(await listDrafts('me/app', 'main')).toEqual([{ ...d, baseText: 'b', text: 'bc' }])
+})
+
+test('저장에 실패하면 오류를 낸다', async () => {
+  await expect(putDraft({ ...d, extra: () => {} } as Draft)).rejects.toThrow()
+})
+
+test('커밋 정리가 중간에 실패하면 아무것도 바뀌지 않는다', async () => {
+  const other = { ...d, path: 'B.java' }
+  await saveWorkspace(same)
+  await putDraft(d)
+  await putDraft(other)
+  const broken = { ...next, extra: () => {} } as SavedWorkspace
+  await expect(settleCommit([d], broken)).rejects.toThrow()
+  expect(await listDrafts('me/app', 'main')).toEqual([d, other])
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([])
+  expect(await getLastWorkspace()).toEqual(same)
+})
+
+test('로그아웃해도 초안은 남는다', async () => {
+  await setToken('t')
+  expect(await getToken()).toBe('t')
+  await putDraft(d)
+  await clearToken()
+  expect(await getToken()).toBeNull()
+  expect(await listDrafts('me/app', 'main')).toHaveLength(1)
+})
