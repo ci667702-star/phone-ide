@@ -9,6 +9,7 @@ import { createFakeGitHub, type FakeFiles, type FakeGitHub } from '../../dev/fak
 import { App } from '../App'
 import { ApiError, AuthError, NetworkError, type GitHub } from '../github/client'
 import { getLastWorkspace, listDrafts, putDraft, saveWorkspace, setToken, type Draft } from '../store/db'
+import { isBranchName } from './Changes'
 
 const BAD_TOKEN = '토큰이 맞지 않거나 만료됐어요'
 const NOT_SAVED = '폰에 저장하지 못했어요. 이 화면을 닫지 마세요'
@@ -935,27 +936,36 @@ describe('커밋', () => {
       expect(await gh.listBranches('me/apco')).toContain('phone/new')
     })
 
-    test('깃이 거절하는 이름은 보내지 않는다', async () => {
+    test('깃이 거절하는 이름이면 칸 아래에 알리고 보내지 않는다. 고치면 알림이 사라진다', async () => {
       await readyToCommit()
-      const names = [
-        ...['', '  ', 'a b', 'a\tb', 'a\u0001b', 'a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a\\b', 'a..b', 'a@{b'],
-        ...['a//b', '/a', 'a/', 'a.', 'a.lock', 'a.lock/b', '-a', '.a', 'a/.b'],
-      ]
-      for (const name of names) {
+      for (const name of ['  ', '할인 계산']) {
         await fill(newBranch(), name)
         expect(alerts()).toEqual([])
         await user.click(commitButton())
         await screen.findByText(BAD_NAME)
+        expect(newBranch().getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id)
       }
       expect(request).not.toHaveBeenCalled()
+      await user.click(toCurrent())
+      expect(alerts()).toEqual([])
     })
+  })
 
-    test.each(['기능/할인-계산', 'v1.0', 'a-b/c.d_e', 'a@b', 'a.locked', '#12'])('쓸 수 있는 이름: %s', async (name) => {
-      await readyToCommit()
-      await fill(newBranch(), name)
-      await user.click(commitButton())
-      await committedTo(name)
-    })
+  test('한글 이름의 새 브랜치에 커밋하고, 이어서 그 브랜치에 또 커밋한다', async () => {
+    const view = await readyToCommit()
+    await fill(newBranch(), '기능/할인-계산')
+    await user.click(commitButton())
+    await committedTo('기능/할인-계산')
+    await closeChanges()
+    type(view, '// 하나 더')
+    await tap('파일 목록')
+    await openChanges('변경 1')
+    await fill(message(), '하나 더')
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await screen.findByText('고친 파일이 없어요')
+    expect(await onGitHub('기능/할인-계산', A)).toEqual(text(`${editedA.text}// 하나 더`))
+    expect(await gh.listBranches('me/apco')).toEqual(['main', 'phone/x', 'dev', '기능/할인-계산'])
   })
 
   describe('끝까지 가지 못하면', () => {
@@ -1126,6 +1136,17 @@ describe('커밋', () => {
       expect(await editorWith(editedA.text)).toBe(view)
     })
   })
+})
+
+describe('브랜치 이름', () => {
+  test.each([
+    ...['', 'a b', 'a\tb', 'a\u0001b', 'a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a\\b', 'a..b', 'a@{b', 'a//b'],
+    ...['/a', 'a/', 'a.', 'a/b.', 'a.lock', 'a.lock/b', '-a', '.a', 'a/.b'],
+  ])('깃이 거절한다: %j', (name) => expect(isBranchName(name)).toBe(false))
+
+  test.each(['main', '기능/할인-계산', 'v1.0', 'a-b/c.d_e', 'a@b', 'a.locked', '#12'])('쓸 수 있다: %s', (name) =>
+    expect(isBranchName(name)).toBe(true),
+  )
 })
 
 describe('PR', () => {

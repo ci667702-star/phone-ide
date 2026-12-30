@@ -22,8 +22,9 @@ const NAME_TAKEN = '이미 있는 브랜치예요. 다른 이름을 써 주세�
 const MAYBE_LANDED =
   '조금 전 커밋이 이미 올라갔을 수 있어요. 깃허브에서 확인하거나 새 브랜치 이름으로 커밋해 주세요'
 
-/** 깃이 거절하는 브랜치 이름 */
-const BAD_NAME = /^$|[\s\x00-\x1f\x7f~^:?*[\\]|\.\.|@\{|\/\/|^[/-]|[/.]$|\.lock(\/|$)|(^|\/)\./
+/** 깃이 받아 주는 브랜치 이름인지 */
+export const isBranchName = (name: string) =>
+  !/^$|[\s\x00-\x1f\x7f~^:?*[\\]|\.\.|@\{|\/\/|^[/-]|[/.]$|\.lock(\/|$)|(^|\/)\./.test(name)
 
 /** 깃허브에 올라간 커밋. 폰에도 정리해야 끝난다 */
 type Landed = { drafts: Draft[]; next: SavedWorkspace; title: string }
@@ -107,7 +108,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   async function send() {
     const isNew = target === 'new'
     const name = newBranch.trim()
-    if (isNew && BAD_NAME.test(name)) return finish({ kind: 'bad-name', text: '쓸 수 없는 브랜치 이름이에요' })
+    if (isNew && !isBranchName(name)) return finish({ kind: 'bad-name', text: '쓸 수 없는 브랜치 이름이에요' })
 
     // 저장하지 못한 글자가 있으면 보내지 않는다. 그 글자만 빠진 커밋이 된다
     if (!(await flush())) return
@@ -341,12 +342,16 @@ function ChangedFile({ draft, rows, unfolded, locked, onToggle, onUndo }: Change
         </button>
         {isNew && <span className="change-size">새 파일</span>}
         {!isNew && rows && <span className="change-size">{`+${count('+')} -${count('-')}`}</span>}
-        {/* 확인 버튼은 다른 자리에 나온다. 같은 자리면 두 번 누른 것이 확인이 된다 */}
-        {!asking && (
-          <button type="button" className="quiet" disabled={locked} onClick={() => setAsking(true)}>
-            되돌리기
-          </button>
-        )}
+        {/* 묻는 동안 자리를 비워 둔다. 줄이 밀리거나 확인 버튼이 여기 오면 빠른 두 번째 누름이 그것을 누른다 */}
+        <button
+          type="button"
+          className="quiet"
+          style={{ visibility: asking ? 'hidden' : undefined }}
+          disabled={locked}
+          onClick={() => setAsking(true)}
+        >
+          되돌리기
+        </button>
       </div>
       {asking && (
         <div className="undo-check">

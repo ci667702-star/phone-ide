@@ -34,6 +34,8 @@
   color: var(--ink);
   font: 16px / 1.5 var(--font-ui);
   word-break: keep-all;
+  /* 긴 파일 이름과 브랜치 이름은 잘리지 않고 줄이 바뀐다 */
+  overflow-wrap: anywhere;
 }
 
 .changes p {
@@ -108,8 +110,6 @@
   padding: 8px 4px 8px 16px;
   color: var(--ink);
   text-align: left;
-  overflow-wrap: anywhere;
-  word-break: normal;
 }
 
 .change-name span {
@@ -219,10 +219,6 @@
   padding: 24px 16px 32px;
 }
 
-.commit-form label {
-  overflow-wrap: anywhere;
-}
-
 .commit-form textarea,
 .commit-form input[type='text'] {
   display: block;
@@ -244,9 +240,11 @@
 
 .commit-form [role='radiogroup'] label {
   display: flex;
+  box-sizing: border-box;
   align-items: center;
   gap: 8px;
   min-height: 44px;
+  padding: 8px 0;
 }
 
 .commit-form input[type='radio'] {
