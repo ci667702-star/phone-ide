@@ -249,13 +249,15 @@ createAutosave(save: (text: string) => Promise<void>, delayMs?: number /* 800 */
 
 ### Task 6: 연결부터 편집까지
 
-**Files:** Create `src/screens/Connect.tsx`, `src/screens/RepoPicker.tsx`, `src/screens/Workspace.tsx`, `src/App.tsx`, `src/styles.css` · Modify `src/main.tsx`, `index.html` · Test `src/App.test.tsx`
+**Files:** Create `src/screens/Connect.tsx`, `src/screens/RepoPicker.tsx`, `src/screens/Workspace.tsx`, `src/App.tsx`, `src/styles.css` · Modify `src/main.tsx`, `index.html`, `src/github/client.ts` · Test `src/App.test.tsx`, `src/github/client.test.ts`
 
 **Interfaces — Consumes:** Task 2, 3, 5의 함수. 초안은 `putDraft`, `listDrafts`가 아니라 `DraftSession`으로만 쓰고 읽는다. 파일은 `workspace()`를 먼저 받아 두고 읽은 뒤 `open`하며, `false`면 처음부터 다시 읽는다. **Produces:**
 ```ts
 App(props: { makeGitHub?: (token: string) => GitHub })
 openWorkspace(gh: GitHub, repo: Repo, branch: string): Promise<SavedWorkspace>  // Workspace.tsx
 newPathError(path: string, existing: string[]): string | null                   // Workspace.tsx, null이면 사용 가능
+// client.ts의 Tree에 더한다: 심볼릭 링크와 서브모듈의 경로. 편집은 못 하지만 새 파일이 덮어쓰면 안 된다
+type Tree = { headSha: string; treeSha: string; entries: Entry[]; blocked: string[]; truncated: boolean }
 ```
 
 - [ ] **Step 1:** 가짜 `GitHub`를 넣어 실패하는 테스트를 쓴다.
@@ -272,6 +274,7 @@ newPathError(path: string, existing: string[]): string | null                   
   - `truncated`면 `파일이 너무 많아 일부만 보여요`.
   - `새 파일`: `＋ 새 파일`에 `src/main/java/B.java`를 넣으면 빈 편집기가 열리고 목록에 `●`와 함께 보이며, 앱을 다시 열어도 남는다.
   - `newPathError`: 빈 값, `/a`, `a/`, `a//b`, `../a`, `a/./b`, `.git/x`, 역슬래시가 든 경로, 이미 있는 파일, 기존 파일을 폴더로 쓰는 경로(`A.java/B`), 기존 폴더와 같은 경로는 오류 문구를 돌려준다. `src/B.java`는 `null`.
+  - `보이지 않는 항목도 덮어쓰지 않는다`: `blocked`에 있는 경로와 그 아래 경로도 새 파일로 만들 수 없다. `truncated`면 `＋ 새 파일`이 꺼지고 `파일이 너무 많아 새 파일은 만들 수 없어요`가 보인다.
   - `빈 레포`(브랜치 0개)면 `아직 커밋이 없는 레포예요`.
 - [ ] **Step 2:** `npx vitest run src/App.test.tsx` → FAIL.
 - [ ] **Step 3:** 구현한다. 연결 화면에는 필요한 권한 두 가지, 레포를 골라서 허용하라는 안내, 짧은 만료일 안내, `https://github.com/settings/personal-access-tokens/new` 링크를 둔다. 입력칸은 `type="password"`. `☰`를 누르면 경로 검색이 되는 파일 목록이 열린다. 파일을 바꾸기 전에 `flush()`를 기다린다.
@@ -292,11 +295,11 @@ Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorks
   - `새 파일`은 `새 파일` 표시와 함께 모든 줄이 `+`로 보이고, 빈 파일도 목록에 나온다. 되돌리면 파일이 목록에서 사라진다.
   - `마지막 글자까지 커밋한다`: 쓰자마자 변경 화면을 열거나 커밋해도, 편집기의 `flush()`와 `session.drafts()`를 거쳐 방금 쓴 내용이 들어간다.
   - `기본은 새 브랜치`: 브랜치 칸에 `suggestBranch` 값이 있고, 현재 브랜치에 커밋하려면 직접 바꿔 골라야 한다.
-  - `메시지가 비면 커밋 버튼이 꺼진다`.
+  - `메시지가 비었거나 변경이 없으면 커밋 버튼이 꺼진다`.
   - `두 번 눌러도 한 번만`: 연달아 클릭해도 `commitDrafts`에 해당하는 commit 요청이 1번.
   - `충돌`: `ConflictError`면 `그사이 브랜치가 바뀌었어요. 새 브랜치에 커밋해 주세요`를 보여주고 새 브랜치를 선택해 둔다. 초안은 그대로다. `BranchRejectedError`면 `이 브랜치에는 바로 커밋할 수 없어요. 새 브랜치에 커밋해 주세요`이고 나머지는 같다.
   - `이미 있는 브랜치`: `BranchExistsError`거나 그 이름으로 폰에 남은 초안이 있으면 `이미 있는 브랜치예요. 다른 이름을 써 주세요`. 폰에 남은 초안 때문이면 요청을 보내지 않는다. 브랜치 이름의 앞뒤 공백은 지운다.
-  - `인터넷 끊김`: `커밋하지 못했어요. 코드는 폰에 남아 있어요`와 다시 시도 버튼.
+  - `인터넷 끊김`: `인터넷이 끊겨 커밋됐는지 확인하지 못했어요. 코드는 폰에 남아 있어요`와 다시 시도 버튼. 그 뒤 다시 시도해서 `BranchExistsError`나 `ConflictError`가 나면 `조금 전 커밋이 이미 올라갔을 수 있어요. 깃허브에서 확인하거나 새 브랜치 이름으로 커밋해 주세요`.
   - `되돌리기`: 확인을 거친 뒤 그 파일의 초안만 지운다.
   - `PR`: 기본 브랜치가 아닌 곳에 커밋한 뒤 `PR 만들기`를 누르면 `base`가 `defaultBranch`이고, 완료 뒤 PR 링크가 보인다. 422면 `PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지 확인해 주세요`.
 - [ ] **Step 2:** `npx vitest run src/screens` → FAIL.
