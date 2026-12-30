@@ -1,10 +1,11 @@
-import { deleteDraft, putDraft, settleCommit, type Draft, type SavedWorkspace } from './db'
+import { deleteDraft, listDrafts, putDraft, settleCommit, type Draft, type SavedWorkspace } from './db'
 
 type OpenedFile = { path: string; mode: string; baseText: string | null }
 
 export interface DraftSession {
   workspace(): SavedWorkspace
-  open(file: OpenedFile): void
+  open(file: OpenedFile, readFrom: SavedWorkspace): boolean
+  drafts(): Promise<Draft[]>
   save(path: string, text: string): Promise<void>
   discard(path: string): Promise<void>
   settle(committed: Draft[], next: SavedWorkspace): Promise<void>
@@ -16,7 +17,7 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
   let tail: Promise<unknown> = Promise.resolve()
 
   // 앞의 일이 끝난 뒤에 실행한다. 실패는 부른 쪽에만 알리고 줄은 계속 간다
-  function enqueue(job: () => Promise<void>): Promise<void> {
+  function enqueue<T>(job: () => Promise<T>): Promise<T> {
     const result = tail.then(job)
     tail = result.catch(() => {})
     return result
@@ -25,9 +26,14 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
   return {
     workspace: () => current,
 
-    open(file) {
+    open(file, readFrom) {
+      // 그사이 커밋이 정리됐으면 읽어 둔 내용은 옛 기준이다
+      if (readFrom !== current) return false
       files.set(file.path, { ...file })
+      return true
     },
+
+    drafts: () => enqueue(() => listDrafts(current.repo, current.branch)),
 
     save(path, text) {
       return enqueue(async () => {

@@ -1,4 +1,4 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from 'idb'
 import type { Tree } from '../github/client'
 
 export type Draft = {
@@ -31,6 +31,11 @@ function open() {
       db.createObjectStore('workspaces', { keyPath: ['repo', 'branch'] })
       db.createObjectStore('drafts', { keyPath: ['repo', 'branch', 'path'] })
     },
+    // 새 버전을 여는 탭을 막으면 그쪽 저장이 말없이 멈추므로 연결을 내준다
+    blocking(_current, _blocked, event) {
+      ;(event.target as IDBDatabase).close()
+      connection = undefined
+    },
     // 브라우저가 연결을 끊었거나 열지 못했으면 다음에 다시 연다
     terminated() {
       connection = undefined
@@ -61,9 +66,11 @@ export async function clearToken(): Promise<void> {
 
 export async function saveWorkspace(w: SavedWorkspace): Promise<void> {
   const tx = (await open()).transaction(['workspaces', 'last'], 'readwrite')
-  await tx.objectStore('workspaces').put(w)
-  await tx.objectStore('last').put([w.repo, w.branch], ONLY)
-  await tx.done
+  await Promise.all([
+    tx.objectStore('workspaces').put(w),
+    tx.objectStore('last').put([w.repo, w.branch], ONLY),
+    tx.done,
+  ])
 }
 
 export async function getWorkspace(repo: string, branch: string): Promise<SavedWorkspace | null> {
@@ -75,10 +82,17 @@ export async function getLastWorkspace(): Promise<SavedWorkspace | null> {
   return last ? getWorkspace(...last) : null
 }
 
+// 화면이 사라지는 중(pagehide)에 온 저장도 남도록, 요청하자마자 commit한다
+async function writeDraft(write: (drafts: IDBPObjectStore<Schema, ['drafts'], 'drafts', 'readwrite'>) => Promise<unknown>) {
+  const tx = (await open()).transaction('drafts', 'readwrite')
+  const written = write(tx.store)
+  tx.commit()
+  await Promise.all([written, tx.done])
+}
+
 export async function putDraft(d: Draft): Promise<void> {
-  const db = await open()
-  if (d.text === d.baseText) await db.delete('drafts', [d.repo, d.branch, d.path])
-  else await db.put('drafts', d)
+  if (d.text === d.baseText) await deleteDraft(d.repo, d.branch, d.path)
+  else await writeDraft((drafts) => drafts.put(d))
 }
 
 export async function listDrafts(repo: string, branch: string): Promise<Draft[]> {
@@ -124,5 +138,5 @@ export async function settleCommit(committed: Draft[], next: SavedWorkspace): Pr
 }
 
 export async function deleteDraft(repo: string, branch: string, path: string): Promise<void> {
-  await (await open()).delete('drafts', [repo, branch, path])
+  await writeDraft((drafts) => drafts.delete([repo, branch, path]))
 }

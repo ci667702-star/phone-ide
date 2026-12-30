@@ -1,3 +1,4 @@
+import { forceCloseDatabase } from 'fake-indexeddb'
 import {
   clearToken,
   deleteDraft,
@@ -188,4 +189,72 @@ test('초안 하나만 지운다. 없는 초안을 지워도 괜찮다', async (
   await deleteDraft('me/app', 'main', 'B.java')
   expect(await listDrafts('me/app', 'main')).toEqual([d])
   for (const draft of others) expect(await listDrafts(draft.repo, draft.branch)).toEqual([draft])
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+// 새로고침하면 끝나지 않은 트랜잭션은 버려지므로, 요청한 자리에서 바로 commit해야 한다
+test.each([
+  ['초안 저장', 'put', () => putDraft(d)],
+  ['되돌린 초안 저장', 'delete', () => putDraft({ ...d, text: 'a' })],
+  ['초안 지우기', 'delete', () => deleteDraft('me/app', 'main', 'A.java')],
+] as const)('%s는 요청이 끝나기를 기다리지 않고 commit한다', async (_, method, write) => {
+  const request = vi.spyOn(IDBObjectStore.prototype, method)
+  let stateAtCommit: string | undefined
+  const commit = IDBTransaction.prototype.commit
+  vi.spyOn(IDBTransaction.prototype, 'commit').mockImplementation(function (this: IDBTransaction) {
+    stateAtCommit = (request.mock.results[0]?.value as IDBRequest | undefined)?.readyState
+    commit.call(this)
+  })
+  await write()
+  expect(stateAtCommit).toBe('pending')
+})
+
+test('작업 공간 저장 요청이 실패하면 거절만 하고 남는 거절이 없다', async () => {
+  await saveWorkspace(next)
+  // 같은 키에 add하면 요청이 나중에 실패한다
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, value) {
+    return this.add(value)
+  })
+  await expect(saveWorkspace(next)).rejects.toThrow()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+})
+
+function upgradeElsewhere() {
+  return new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('phone-ide', 2)
+    request.onblocked = () => reject(new Error('예전 연결이 새 버전을 막고 있다'))
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      request.result.close()
+      resolve()
+    }
+  })
+}
+
+function deleteDatabase() {
+  return new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase('phone-ide')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => resolve()
+  })
+}
+
+test('브라우저가 연결을 끊으면 다시 연다', async () => {
+  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction')
+  await setToken('t')
+  forceCloseDatabase(transaction.mock.contexts[0] as Parameters<typeof forceCloseDatabase>[0])
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(await getToken()).toBe('t')
+})
+
+test('새 버전이 열리면 연결을 내주고, 열기에 실패한 뒤에는 다시 연다', async () => {
+  await setToken('t')
+  await upgradeElsewhere()
+  // 이 코드는 예전 버전이라 열지 못한다
+  await expect(getToken()).rejects.toMatchObject({ name: 'VersionError' })
+  await deleteDatabase()
+  expect(await getToken()).toBeNull()
 })

@@ -17,7 +17,7 @@ const added = { path: 'N.java', mode: '100644', baseText: null }
 
 function start() {
   const s = createDraftSession(main)
-  s.open(file)
+  s.open(file, main)
   return s
 }
 
@@ -51,14 +51,14 @@ test('저장, 버리기, 정리는 부른 순서대로 실행된다', async () =
 test('기준 내용은 부를 때가 아니라 실행될 때 것을 쓴다', async () => {
   const s = start()
   const saved = s.save('A.java', 'z')
-  s.open({ ...file, mode: '100755', baseText: 'y' })
+  s.open({ ...file, mode: '100755', baseText: 'y' }, main)
   await saved
   expect(await listDrafts('me/app', 'main')).toEqual([{ ...d, mode: '100755', baseText: 'y', text: 'z' }])
 })
 
 test('앞선 저장이 실패해도 다음 저장은 된다', async () => {
   const s = start()
-  s.open({ ...added, mode: (() => {}) as unknown as string })
+  s.open({ ...added, mode: (() => {}) as unknown as string }, main)
   const failed = s.save('N.java', 'x')
   const saved = s.save('A.java', 'b')
   await expect(failed).rejects.toThrow()
@@ -88,7 +88,7 @@ test('정리에 실패하면 작업 공간과 기준 내용이 그대로다', as
 
 test('새 파일을 버리면 초안이 사라진다', async () => {
   const s = start()
-  s.open(added)
+  s.open(added, main)
   await s.save('N.java', 'x')
   await s.discard('N.java')
   await expect(s.save('N.java', 'xy')).rejects.toThrow(Error)
@@ -97,9 +97,9 @@ test('새 파일을 버리면 초안이 사라진다', async () => {
 
 test('새 파일을 버리자마자 다시 만들면 저장된다', async () => {
   const s = start()
-  s.open(added)
+  s.open(added, main)
   const discarded = s.discard('N.java')
-  s.open(added)
+  s.open(added, main)
   await discarded
   await s.save('N.java', 'x')
   expect(await listDrafts('me/app', 'main')).toHaveLength(1)
@@ -107,7 +107,7 @@ test('새 파일을 버리자마자 다시 만들면 저장된다', async () => 
 
 test('커밋된 새 파일은 버려도 계속 고칠 수 있다', async () => {
   const s = start()
-  s.open(added)
+  s.open(added, main)
   await s.save('N.java', 'x')
   const sent = await listDrafts('me/app', 'main')
   await Promise.all([s.settle(sent, next), s.discard('N.java')])
@@ -125,4 +125,44 @@ test('열지 않은 파일의 초안도 버릴 수 있다', async () => {
   await putDraft(d)
   await createDraftSession(main).discard('A.java')
   expect(await listDrafts('me/app', 'main')).toEqual([])
+})
+
+test('정리 전에 읽은 내용으로는 열 수 없다', async () => {
+  const s = start()
+  await s.settle([d], next)
+  expect(s.open({ ...file, baseText: '옛 내용' }, main)).toBe(false)
+  // 거절한 내용은 기준이 되지 않고, 처음 보는 파일도 등록되지 않는다
+  await s.save('A.java', 'b')
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([])
+  expect(s.open(added, main)).toBe(false)
+  await expect(s.save('N.java', 'x')).rejects.toThrow(Error)
+  expect(s.open(added, s.workspace())).toBe(true)
+})
+
+test('내용이 같아도 workspace()가 주는 객체가 아니면 열지 않는다', () => {
+  expect(createDraftSession(main).open(file, { ...main })).toBe(false)
+})
+
+test('정리가 끝나기 전에는 열 수 있고, 정리가 기준 내용을 바꾼다', async () => {
+  const s = createDraftSession(main)
+  const settled = s.settle([d], next)
+  expect(s.open(file, main)).toBe(true)
+  await settled
+  await s.save('A.java', 'b')
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([])
+})
+
+test('drafts는 기다리지 않은 저장까지 담는다', async () => {
+  const s = start()
+  const saved = s.save('A.java', 'b')
+  expect(await s.drafts()).toEqual([d])
+  await saved
+})
+
+test('drafts는 실행되는 순간의 브랜치를 읽는다', async () => {
+  const s = start()
+  await s.save('A.java', 'bc')
+  const settled = s.settle([d], next)
+  expect(await s.drafts()).toEqual([{ ...d, branch: 'phone/x', baseText: 'b', text: 'bc' }])
+  await settled
 })
