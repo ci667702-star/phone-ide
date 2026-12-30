@@ -1,0 +1,89 @@
+import type { Draft, SavedWorkspace } from '../store/db'
+import { encodeBase64Text } from '../lib/text'
+import { ApiError, refPath, type GitHub } from './client'
+
+export type Target = { kind: 'new'; branch: string } | { kind: 'current' }
+
+export class ConflictError extends Error {} // 현재 브랜치가 앞서 나감
+export class BranchRejectedError extends Error {} // 보호됐거나 지워져서 현재 브랜치에 바로 커밋할 수 없음
+export class BranchExistsError extends Error {}
+
+export async function commitDrafts(
+  gh: GitHub,
+  ws: SavedWorkspace,
+  drafts: Draft[],
+  message: string,
+  target: Target,
+): Promise<SavedWorkspace> {
+  const git = `/repos/${ws.repo}/git`
+  const post = (path: string, body: unknown) => gh.request<{ sha: string }>('POST', `${git}/${path}`, body)
+
+  // 깃허브는 쓰기 요청을 동시에 보내지 말라고 하므로 하나씩 올린다
+  const files: { path: string; mode: string; sha: string; size: number }[] = []
+  for (const { path, mode, text } of drafts) {
+    const { sha } = await post('blobs', { content: encodeBase64Text(text), encoding: 'base64' })
+    files.push({ path, mode, sha, size: new TextEncoder().encode(text).length })
+  }
+
+  const tree = await post('trees', {
+    base_tree: ws.tree.treeSha,
+    tree: files.map(({ path, mode, sha }) => ({ path, mode, type: 'blob', sha })),
+  })
+  // 처음 연 커밋 위에 쌓아야, 그 뒤의 남의 변경을 덮어쓰지 않고 ref 갱신이 거절된다
+  const commit = await post('commits', { message, tree: tree.sha, parents: [ws.tree.headSha] })
+
+  const branch = target.kind === 'new' ? target.branch : ws.branch
+  if (target.kind === 'new') await createRef(gh, git, branch, commit.sha)
+  else await updateRef(gh, git, branch, commit.sha)
+
+  const entries = new Map([...ws.tree.entries, ...files].map((e) => [e.path, e]))
+  return {
+    ...ws,
+    branch,
+    tree: {
+      ...ws.tree,
+      headSha: commit.sha,
+      treeSha: tree.sha,
+      entries: [...entries.values()].sort((a, b) => (a.path < b.path ? -1 : 1)),
+    },
+  }
+}
+
+async function createRef(gh: GitHub, git: string, branch: string, sha: string) {
+  try {
+    await gh.request('POST', `${git}/refs`, { ref: `refs/heads/${branch}`, sha })
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 422 && e.message === 'Reference already exists') {
+      throw new BranchExistsError(e.message)
+    }
+    throw e
+  }
+}
+
+async function updateRef(gh: GitHub, git: string, branch: string, sha: string) {
+  try {
+    await gh.request('PATCH', `${git}/refs/${refPath(branch)}`, { sha, force: false })
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 422) {
+      if (e.message === 'Update is not a fast forward') throw new ConflictError(e.message)
+      throw new BranchRejectedError(e.message)
+    }
+    throw e
+  }
+}
+
+export async function createPullRequest(
+  gh: GitHub,
+  p: { repo: string; head: string; base: string; title: string },
+): Promise<string> {
+  const { title, head, base } = p
+  const pr = await gh.request<{ html_url: string }>('POST', `/repos/${p.repo}/pulls`, { title, head, base })
+  return pr.html_url
+}
+
+/** 'phone/20261230-1405', 폰의 현지 시각 */
+export function suggestBranch(now: Date): string {
+  const two = (n: number) => String(n).padStart(2, '0')
+  const date = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}`
+  return `phone/${date}-${two(now.getHours())}${two(now.getMinutes())}`
+}

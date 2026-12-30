@@ -1,0 +1,228 @@
+import { ApiError, AuthError, NetworkError, type GitHub } from './client'
+import type { Draft, SavedWorkspace } from '../store/db'
+import {
+  BranchExistsError,
+  BranchRejectedError,
+  ConflictError,
+  commitDrafts,
+  createPullRequest,
+  suggestBranch,
+} from './commit'
+
+type Call = { method: string; path: string; body: any }
+
+// 요청을 기록하고, fail이 돌려준 오류는 던진다
+function fakeGitHub(fail: (call: Call) => Error | undefined = () => undefined) {
+  const calls: Call[] = []
+  let blobs = 0
+  let inFlight = 0
+  let maxInFlight = 0
+  const gh = {
+    async request(method: string, path: string, body?: unknown) {
+      const call = { method, path, body }
+      calls.push(call)
+      maxInFlight = Math.max(maxInFlight, ++inFlight)
+      await Promise.resolve()
+      inFlight--
+      const error = fail(call)
+      if (error) throw error
+      if (path.endsWith('/git/blobs')) return { sha: `blob${++blobs}` }
+      if (path.endsWith('/git/trees')) return { sha: 'newtree' }
+      if (path.endsWith('/git/commits')) return { sha: 'newcommit' }
+      if (path.endsWith('/pulls')) return { html_url: 'https://github.com/me/app/pull/1' }
+      return {}
+    },
+  } as GitHub
+  return { gh, calls, maxInFlight: () => maxInFlight }
+}
+
+const ws: SavedWorkspace = {
+  repo: 'me/app',
+  branch: 'main',
+  defaultBranch: 'main',
+  tree: {
+    headSha: 'oldcommit',
+    treeSha: 'oldtree',
+    truncated: false,
+    entries: [
+      { path: 'README.md', sha: 'r', mode: '100644', size: 3 },
+      { path: 'gradlew', sha: 'g', mode: '100755', size: 4 },
+      { path: 'src/a.ts', sha: 'a', mode: '100644', size: 5 },
+    ],
+  },
+}
+
+function draft(path: string, text: string, rest: Partial<Draft> = {}): Draft {
+  return { repo: 'me/app', branch: 'main', path, mode: '100644', baseText: 'old', text, ...rest }
+}
+
+const two = [draft('README.md', '안녕'), draft('gradlew', 'run', { mode: '100755' })]
+const toNew = { kind: 'new', branch: 'phone/x' } as const
+const toCurrent = { kind: 'current' } as const
+
+const steps = (calls: Call[]) => calls.map((c) => `${c.method} ${c.path.replace('/repos/me/app', '')}`)
+
+const failOn = (method: string, suffix: string, error: Error) => (c: Call) =>
+  c.method === method && c.path.includes(suffix) ? error : undefined
+
+describe('commitDrafts', () => {
+  it('두 파일을 커밋 하나로 만든다', async () => {
+    const { gh, calls, maxInFlight } = fakeGitHub()
+    await commitDrafts(gh, ws, two, '고침', toNew)
+
+    expect(steps(calls)).toEqual([
+      'POST /git/blobs',
+      'POST /git/blobs',
+      'POST /git/trees',
+      'POST /git/commits',
+      'POST /git/refs',
+    ])
+    expect(maxInFlight()).toBe(1)
+    expect(calls[0].body).toEqual({ content: '7JWI64WV', encoding: 'base64' })
+    expect(calls[2].body).toEqual({
+      base_tree: 'oldtree',
+      tree: [
+        { path: 'README.md', mode: '100644', type: 'blob', sha: 'blob1' },
+        { path: 'gradlew', mode: '100755', type: 'blob', sha: 'blob2' },
+      ],
+    })
+    expect(calls[3].body).toEqual({ message: '고침', tree: 'newtree', parents: ['oldcommit'] })
+  })
+
+  it('실행 권한을 유지한다', async () => {
+    const { gh, calls } = fakeGitHub()
+    await commitDrafts(gh, ws, [draft('gradlew', 'run', { mode: '100755' })], 'm', toNew)
+    expect(calls[1].body.tree[0].mode).toBe('100755')
+  })
+
+  it('새 브랜치', async () => {
+    const { gh, calls } = fakeGitHub()
+    await commitDrafts(gh, ws, two, 'm', toNew)
+    expect(calls.at(-1)).toEqual({
+      method: 'POST',
+      path: '/repos/me/app/git/refs',
+      body: { ref: 'refs/heads/phone/x', sha: 'newcommit' },
+    })
+  })
+
+  it('현재 브랜치', async () => {
+    const { gh, calls } = fakeGitHub()
+    const next = await commitDrafts(gh, ws, two, 'm', toCurrent)
+    expect(calls.at(-1)).toEqual({
+      method: 'PATCH',
+      path: '/repos/me/app/git/refs/heads/main',
+      body: { sha: 'newcommit', force: false },
+    })
+    expect(next.branch).toBe('main')
+  })
+
+  it('현재 브랜치가 앞서 나갔으면 ConflictError', async () => {
+    const { gh } = fakeGitHub(failOn('PATCH', '/git/refs/', new ApiError(422, 'Update is not a fast forward')))
+    const result = commitDrafts(gh, ws, two, 'm', toCurrent)
+    await expect(result).rejects.toBeInstanceOf(ConflictError)
+    await expect(result).rejects.toThrow('Update is not a fast forward')
+  })
+
+  it.each(['Reference does not exist', 'Changes must be made through a pull request.'])(
+    '그 밖의 PATCH 422는 BranchRejectedError: %s',
+    async (message) => {
+      const { gh } = fakeGitHub(failOn('PATCH', '/git/refs/', new ApiError(422, message)))
+      const result = commitDrafts(gh, ws, two, 'm', toCurrent)
+      await expect(result).rejects.toBeInstanceOf(BranchRejectedError)
+      await expect(result).rejects.toThrow(message)
+    },
+  )
+
+  it('같은 이름의 브랜치가 있으면 BranchExistsError', async () => {
+    const { gh } = fakeGitHub(failOn('POST', '/git/refs', new ApiError(422, 'Reference already exists')))
+    await expect(commitDrafts(gh, ws, two, 'm', toNew)).rejects.toBeInstanceOf(BranchExistsError)
+  })
+
+  it.each([
+    ['POST', toNew, new ApiError(422, 'Reference name is not valid')],
+    ['POST', toNew, new ApiError(403, 'Reference already exists')],
+    ['PATCH', toCurrent, new ApiError(403, 'Resource not accessible by personal access token')],
+    ['PATCH', toCurrent, new NetworkError('네트워크')],
+    ['POST', toNew, new AuthError('토큰')],
+  ])('ref 단계의 다른 오류는 그대로 (%s, %#)', async (method, target, error) => {
+    const { gh } = fakeGitHub(failOn(method, '/git/refs', error))
+    await expect(commitDrafts(gh, ws, two, 'm', target)).rejects.toBe(error)
+  })
+
+  it.each([
+    ['/git/blobs', 1],
+    ['/git/trees', 3],
+    ['/git/commits', 4],
+  ])('%s에서 실패하면 그 뒤 요청은 없다', async (suffix, sent) => {
+    // ref 단계가 아닌 422는 이름이 같아도 바꾸지 않는다
+    const error = new ApiError(422, 'Update is not a fast forward')
+    const { gh, calls } = fakeGitHub(failOn('POST', suffix, error))
+    await expect(commitDrafts(gh, ws, two, 'm', toCurrent)).rejects.toBe(error)
+    expect(calls).toHaveLength(sent)
+  })
+
+  it('새 파일은 100644로 들어가고 목록에 경로순으로 추가된다', async () => {
+    const { gh, calls } = fakeGitHub()
+    const added = [draft('src/b.ts', 'b', { baseText: null }), draft('Z.md', 'z', { baseText: null })]
+    const next = await commitDrafts(gh, ws, added, 'm', toNew)
+
+    expect(calls[2].body.tree.map((e: { mode: string }) => e.mode)).toEqual(['100644', '100644'])
+    expect(next.tree.entries.map((e) => e.path)).toEqual(['README.md', 'Z.md', 'gradlew', 'src/a.ts', 'src/b.ts'])
+  })
+
+  it('잘린 트리에 없던 기존 파일도 목록에 한 번 넣는다', async () => {
+    const { gh } = fakeGitHub()
+    const truncated = { ...ws, tree: { ...ws.tree, truncated: true } }
+    const next = await commitDrafts(gh, truncated, [draft('lib/deep.ts', 'x', { mode: '100755' })], 'm', toNew)
+
+    expect(next.tree.truncated).toBe(true)
+    expect(next.tree.entries.map((e) => e.path)).toEqual(['README.md', 'gradlew', 'lib/deep.ts', 'src/a.ts'])
+    expect(next.tree.entries[2]).toEqual({ path: 'lib/deep.ts', sha: 'blob1', mode: '100755', size: 1 })
+  })
+
+  it('결과 작업 공간', async () => {
+    const { gh } = fakeGitHub()
+    const before = structuredClone({ ws, two })
+    const next = await commitDrafts(gh, ws, two, 'm', toNew)
+
+    expect(next).toEqual({
+      repo: 'me/app',
+      branch: 'phone/x',
+      defaultBranch: 'main',
+      tree: {
+        headSha: 'newcommit',
+        treeSha: 'newtree',
+        truncated: false,
+        entries: [
+          { path: 'README.md', sha: 'blob1', mode: '100644', size: 6 },
+          { path: 'gradlew', sha: 'blob2', mode: '100755', size: 3 },
+          { path: 'src/a.ts', sha: 'a', mode: '100644', size: 5 },
+        ],
+      },
+    })
+    expect({ ws, two }).toEqual(before)
+  })
+})
+
+describe('createPullRequest', () => {
+  const pr = { repo: 'me/app', head: 'phone/x', base: 'main', title: '제목' }
+
+  it('PR을 만들고 주소를 돌려준다', async () => {
+    const { gh, calls } = fakeGitHub()
+    await expect(createPullRequest(gh, pr)).resolves.toBe('https://github.com/me/app/pull/1')
+    expect(calls).toEqual([
+      { method: 'POST', path: '/repos/me/app/pulls', body: { title: '제목', head: 'phone/x', base: 'main' } },
+    ])
+  })
+
+  it('오류는 그대로 넘긴다', async () => {
+    const error = new ApiError(422, 'Validation Failed')
+    const { gh } = fakeGitHub(() => error)
+    await expect(createPullRequest(gh, pr)).rejects.toBe(error)
+  })
+})
+
+it('suggestBranch', () => {
+  expect(suggestBranch(new Date(2026, 11, 30, 14, 5))).toBe('phone/20261230-1405')
+  expect(suggestBranch(new Date(2027, 0, 2, 3, 4))).toBe('phone/20270102-0304')
+})
