@@ -85,9 +85,8 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
       }
     })
 
+  // 뒤로 가기는 로그아웃하는 동안에도 닫아야 한다. 닫지 않으면 다음 뒤로 가기가 앱을 나간다
   const close = useBackToClose(onClose !== undefined, () => {
-    // 토큰을 지우는 잠깐은 닫지 않는다. 편집으로 돌려보내면 곧 편집기가 사라진다
-    if (leaving.current) return
     // 열던 브랜치가 늦게 와서 편집 중인 화면을 바꿔치면 안 된다
     startJob()
     onClose?.()
@@ -106,8 +105,9 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
   return (
     <main className="repo-picker">
       <header>
+        {/* 토큰을 지우는 잠깐은 ✕로 닫지 않는다. 편집으로 돌려보내면 곧 편집기가 사라진다 */}
         {onClose && (
-          <button type="button" aria-label="닫기" onClick={close}>
+          <button type="button" aria-label="닫기" onClick={() => !leaving.current && close()}>
             ✕
           </button>
         )}
