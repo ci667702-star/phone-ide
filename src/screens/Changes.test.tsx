@@ -9,7 +9,7 @@ import { createFakeGitHub, type FakeFiles, type FakeGitHub } from '../../dev/fak
 import { App } from '../App'
 import { ApiError, AuthError, NetworkError, type GitHub } from '../github/client'
 import { getLastWorkspace, listDrafts, putDraft, saveWorkspace, setToken, type Draft } from '../store/db'
-import { isBranchName } from './Changes'
+import { isBranchName } from './useCommit'
 
 const BAD_TOKEN = '토큰이 맞지 않거나 만료됐어요'
 const NOT_SAVED = '폰에 저장하지 못했어요. 이 화면을 닫지 마세요'

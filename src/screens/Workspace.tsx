@@ -8,10 +8,11 @@ import { AuthError, type GitHub } from '../github/client'
 import type { Draft, SavedWorkspace } from '../store/db'
 import type { DraftSession } from '../store/session'
 import { newPathError, rememberOpenFile } from '../store/workspace'
-import { Changes, ChangesButton, useCommit } from './Changes'
+import { Changes, ChangesButton } from './Changes'
 import { FileList, fileName, Unsynced } from './FileList'
 import { errorText, Notice } from './Notice'
 import { useBackToClose } from './useBackToClose'
+import { useCommit } from './useCommit'
 import { useLatestJob } from './useLatestJob'
 
 type Content = { path: string; mode: string; baseText: string | null; text: string }
