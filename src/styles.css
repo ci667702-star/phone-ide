@@ -241,7 +241,7 @@ main {
 }
 
 /* ☰와 ✕ */
-:is(.topbar, .file-list > header, .repo-picker > header) > button:first-child {
+:is(.topbar, .file-list > header, .repo-picker > header, .changes > header) > button:first-child {
   color: var(--ink);
   font-size: 20px;
 }
