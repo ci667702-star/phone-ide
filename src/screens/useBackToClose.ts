@@ -44,7 +44,8 @@ window.addEventListener('popstate', (event) => {
 
 /**
  * open인 동안 폰의 뒤로 가기가 앱을 나가지 않고 onClose를 부른다. 화면의 닫기 버튼은 돌려받은 함수를 부른다.
- * 무엇이 닫았든, open이 false가 되면 히스토리 항목을 거둔다
+ * 무엇이 닫았든, open이 false가 되면 히스토리 항목을 거둔다.
+ * 닫으면서 바로 location.reload()를 부르면 항목을 거두는 이동이 새로고침을 취소한다. 새로고침할 때는 화면을 닫지 않는다
  */
 export function useBackToClose(open: boolean, onClose: () => void): () => void {
   const close = useEffectEvent(onClose)
