@@ -1,3 +1,5 @@
+import { write } from '../store/db'
+
 // 아직 저장할 것이 있을 수 있는 자동 저장의 flush
 const alive = new Set<() => Promise<void>>()
 // 페이지를 떠나면 끊기는 일을 묻는 함수
@@ -22,14 +24,16 @@ export function trackJob(running: () => Promise<void> | null): () => void {
 
 /**
  * 지금 페이지를 떠나도 잃을 것이 없게 한다. 하던 커밋이 폰에 정리되기까지 기다리고, 친 글을 모두 저장한다.
- * 저장하지 못한 것이 있으면 거절된다. 커밋이 실패한 것은 괜찮다. 고친 내용이 폰에 남아 있다
+ * 저장하지 못한 것이 있으면 거절된다. 커밋이 실패한 것은 괜찮다. 고친 내용이 폰에 남아 있다.
+ * 다른 탭에 편집을 넘긴 뒤에도 거절된다
  */
 export async function saveEverything(): Promise<void> {
   for (;;) {
     // 커밋을 기다리다가 탭을 뺏길 수도 있으니 친 글부터 저장한다. 기다리는 동안 친 글은 다음 바퀴에 저장한다
     await flushAutosaves()
     const job = Array.from(jobs, (running) => running()).find((job) => job !== null)
-    if (!job) return
+    // 멈춘 탭이 저절로 새로고침하면, 나중에 연 탭이 되어 지금 쓰는 탭에서 편집을 도로 가져간다
+    if (!job) return write(() => {})
     await job.catch(() => {})
   }
 }

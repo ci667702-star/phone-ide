@@ -1,9 +1,14 @@
 /// <reference types="vite-plugin-pwa/react" />
-import { useRef, useState } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
+import { isStopped, onStop } from './store/db'
 
-/** 새 버전이 기다리면 알린다. 저절로 새로고침하지 않고, beforeReload가 실패하면 그대로 둔다 */
+/**
+ * 새 버전이 기다리면 알린다. 저절로 새로고침하지 않고, beforeReload가 실패하면 그대로 둔다.
+ * 다른 탭에 편집을 넘긴 탭에는 나오지 않는다. 거기서는 '여기서 이어서 쓰기'가 새로고침한다
+ */
 export function UpdateNotice({ beforeReload }: { beforeReload: () => Promise<unknown> }) {
+  const stopped = useSyncExternalStore(onStop, isStopped)
   const [failed, setFailed] = useState(false)
   /** 새 버전이 이미 화면을 넘겨받았는지. 그 뒤에는 다시 열기만 하면 된다 */
   const takenOver = useRef(false)
@@ -53,7 +58,7 @@ export function UpdateNotice({ beforeReload }: { beforeReload: () => Promise<unk
     await afterSaving(() => location.reload())
   }
 
-  if (!needRefresh && !failed) return null
+  if (stopped || (!needRefresh && !failed)) return null
   return (
     <div className="update-notice">
       <p role="status">새 버전이 있어요</p>

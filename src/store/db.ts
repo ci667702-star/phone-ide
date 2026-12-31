@@ -30,10 +30,20 @@ const ONLY = 'only'
 
 // 다른 탭에 편집을 넘겼다. 새로고침해야 풀린다
 let stopped = false
+const watchers = new Set<() => void>()
 
 /** 이제부터 이 페이지는 아무것도 쓰지 않는다. 여기에 남은 옛 글이 다른 탭에서 쓴 글을 덮으면 안 된다 */
 export function stopWriting(): void {
   stopped = true
+  watchers.forEach((notify) => notify())
+}
+
+export const isStopped = () => stopped
+
+/** 멈추면 알려준다. 돌려받은 함수를 부르면 더는 알리지 않는다 */
+export function onStop(notify: () => void): () => void {
+  watchers.add(notify)
+  return () => void watchers.delete(notify)
 }
 
 /** 폰에 쓰는 일은 IndexedDB든 localStorage든 모두 여기를 지난다. 커밋을 올리는 요청도 그렇다. 쓰기 시작하는 바로 그때 불러야 한다 */

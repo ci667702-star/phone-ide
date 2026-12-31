@@ -1,6 +1,7 @@
 // 앱을 두 탭에서 연다. 탭마다 모듈을 새로 읽어 저장소 연결과 멈춤은 따로 갖고, 폰의 저장소와 잠금은 같이 쓴다
 import { act, render, waitFor, within } from '@testing-library/react'
-import { StrictMode } from 'react'
+import { StrictMode, useRef } from 'react'
+import type { RegisterSWOptions } from 'vite-plugin-pwa/types'
 import {
   A,
   breakStorage,
@@ -26,6 +27,21 @@ import { getLastWorkspace, listDrafts } from './store/db'
 const STOPPED = '다른 탭에서 열어서 여기서는 멈췄어요'
 const NOT_KEPT = '마지막에 쓴 글은 폰에 저장하지 못했어요'
 const RESUME = '여기서 이어서 쓰기'
+const NEW_VERSION = '새 버전이 있어요'
+
+const sw = vi.hoisted(() => ({
+  needRefresh: false,
+  update: vi.fn(async () => {}),
+  /** 탭마다 새 버전이 화면을 넘겨받았을 때 부르는 함수 */
+  pages: new Map<object, () => void>(),
+}))
+
+vi.mock('virtual:pwa-register/react', () => ({
+  useRegisterSW: ({ onNeedReload }: RegisterSWOptions) => {
+    sw.pages.set(useRef({}).current, onNeedReload!)
+    return { needRefresh: [sw.needRefresh, () => {}], updateServiceWorker: sw.update }
+  },
+}))
 
 /** jsdom에는 navigator.locks가 없다. 잠금 하나를 온 차례대로 주고, 뺏긴 쪽에는 브라우저처럼 AbortError로 알린다 */
 function createLocks() {
@@ -71,20 +87,26 @@ function createLocks() {
 
 beforeEach(() => {
   Object.defineProperty(navigator, 'locks', { configurable: true, value: createLocks() })
+  sw.needRefresh = false
+  sw.update.mockReset()
+  sw.pages.clear()
 })
 afterEach(() => {
   vi.unstubAllGlobals()
   Reflect.deleteProperty(navigator, 'locks')
 })
 
-/** 새 탭에서 앱을 연다 */
+/** 새 탭에서 앱을 연다. main.tsx처럼 새 버전 안내와 함께 그린다 */
 const openTab = () =>
   act(async () => {
     vi.resetModules()
     const { App } = await import('./App')
+    const { UpdateNotice } = await import('./UpdateNotice')
+    const { saveEverything } = await import('./editor/autosave')
     const { write } = await import('./store/db')
     const { container } = render(
       <StrictMode>
+        <UpdateNotice beforeReload={saveEverything} />
         <App makeGitHub={() => gh} />
       </StrictMode>,
       { container: document.body.appendChild(document.createElement('div')) },
@@ -212,8 +234,11 @@ test('잠금을 놓기 전에 쓰기를 막는다', async () => {
   expect(whenFree).toBe('막혔다')
 })
 
-/** 첫 탭에서 feat/a에 커밋하는 중에, 이 요청이 1초 넘게 걸려 둘째 탭이 넘겨받는다. 돌려받은 함수를 부르면 요청이 전해진다 */
-async function takeOverDuring(step: string) {
+/**
+ * 첫 탭에서 feat/a에 커밋하는 중에, 이 요청이 1초 넘게 걸려 둘째 탭이 넘겨받는다. 돌려받은 release를 부르면 요청이 전해진다.
+ * meanwhile은 넘겨받기 전에 첫 탭에서 하는 일이다
+ */
+async function takeOverDuring(step: string, meanwhile = async (_old: Tab) => {}) {
   await usedPhone({ open: A, drafts: [editedA] })
   const old = await openTab()
   await editorWith(editedA.text)
@@ -222,14 +247,15 @@ async function takeOverDuring(step: string) {
   await fill(newBranch(), 'feat/a')
   const release = hold(step)
   await user.click(commitButton())
-  await openTab()
+  await meanwhile(old)
+  const newer = await openTab()
   await stopped(old)
   await editorWith(editedA.text)
-  return release
+  return { old, newer, release }
 }
 
 test('멈춘 탭은 올리던 커밋을 이어서 올리지 않는다. 넘겨받은 탭에는 아직 커밋 안 한 변경으로 보인다', async () => {
-  const release = await takeOverDuring('POST git/trees')
+  const { release } = await takeOverDuring('POST git/trees')
   release()
   await settle()
   expect(sent('POST git/trees')).toHaveLength(1)
@@ -238,7 +264,7 @@ test('멈춘 탭은 올리던 커밋을 이어서 올리지 않는다. 넘겨받
 })
 
 test('멈추기 전에 보낸 마지막 요청으로 커밋이 올라가도, 폰에 정리하지 않는다', async () => {
-  const release = await takeOverDuring('POST git/refs')
+  const { release } = await takeOverDuring('POST git/refs')
   release()
   await waitFor(async () => expect(await gh.listBranches('me/apco')).toContain('feat/a'))
   await settle()
@@ -292,4 +318,50 @@ test('여기서 이어서 쓰기는 앱을 그대로 둔 채 새로고침한다'
   vi.stubGlobal('location', { reload })
   await user.click(tab.getByRole('button', { name: RESUME }))
   expect(reload).toHaveBeenCalledTimes(1)
+})
+
+describe('새로고침을 눌러 둔 탭이 다른 탭에 밀리면', () => {
+  const reload = vi.fn()
+  beforeEach(() => {
+    reload.mockClear()
+    vi.stubGlobal('location', { reload })
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: {} } })
+    sw.needRefresh = true
+  })
+  afterEach(() => void Reflect.deleteProperty(navigator, 'serviceWorker'))
+
+  const refresh = (tab: Tab) => user.click(tab.getByRole('button', { name: '새로고침' }))
+  /** 새 버전이 모든 탭을 넘겨받는다 */
+  const takeOver = async () => sw.pages.forEach((needReload) => needReload())
+
+  /** 저절로 다시 열면 나중에 연 탭이 되어, 지금 쓰는 탭에서 편집을 도로 가져간다 */
+  async function expectNothingChanges(old: Tab, newer: Tab) {
+    await settle()
+    expect(reload).not.toHaveBeenCalled()
+    expect(old.getByRole('main').textContent).toBe(STOPPED + RESUME)
+    // 여기서는 새로고침할 수 없으니 안내도 없다
+    expect(old.queryByText(NEW_VERSION)).toBeNull()
+    expect(newer.queryByText(STOPPED)).toBeNull()
+    expect(newer.getByText(NEW_VERSION)).toBeTruthy()
+  }
+
+  test('올리던 요청이 뒤늦게 끝나도 새 버전으로 바꾸거나 다시 열지 않는다', async () => {
+    sw.update.mockImplementation(takeOver)
+    const { old, newer, release } = await takeOverDuring('POST git/trees', refresh)
+    release()
+    await expectNothingChanges(old, newer)
+    expect(sw.update).not.toHaveBeenCalled()
+  })
+
+  test('새 버전이 뒤늦게 넘겨받아도 다시 열지 않는다', async () => {
+    await usedPhone({ open: A })
+    const old = await openTab()
+    await editorWith('class A {}\n')
+    await refresh(old)
+    expect(sw.update).toHaveBeenCalledTimes(1)
+    const newer = await openTab()
+    await stopped(old)
+    await act(takeOver)
+    await expectNothingChanges(old, newer)
+  })
 })

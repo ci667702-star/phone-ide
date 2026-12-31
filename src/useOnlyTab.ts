@@ -78,9 +78,12 @@ export function useOnlyTab(beforeStop: () => Promise<unknown>): TabState {
           await save()
         } catch {
           // 저장하지 못한 내용이 있으니 비키지 않는다. 새 탭이 뺏어 가면 그때 멈춘다
-          saving = false
           return
+        } finally {
+          saving = false
         }
+        // 올리던 커밋까지 기다리느라 늦었으면, 부탁한 탭은 벌써 뺏어 갔거나 닫혔다
+        if (done || Date.now() - askedAt >= PATIENCE_MS) return
       }
       stop()
     })

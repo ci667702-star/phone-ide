@@ -66,6 +66,14 @@ test('멈춘 뒤의 저장은 거절된다. 저장한 줄 알면 안 된다', as
   expect(await page.listDrafts('me/a', 'main')).toEqual([])
 })
 
+test('멈춘 페이지는 저장할 것이 없어도 새로고침해도 된다고 하지 않는다', async () => {
+  const page = await openPage()
+  const { saveEverything } = await import('../editor/autosave')
+  await saveEverything()
+  page.stopWriting()
+  await expect(saveEverything()).rejects.toThrow('다른 탭')
+})
+
 test('멈추기 전에 부른 저장도, 아직 쓰기 시작하지 않았으면 쓰지 않는다', async () => {
   const page = await openPage()
   // 저장소를 여는 중이다

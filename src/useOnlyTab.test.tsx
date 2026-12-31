@@ -199,6 +199,45 @@ test('저장에 실패했던 탭도 다음 부탁 때는 다시 저장하고 비
   expect(states(old, third)).toEqual(['stopped', 'active'])
 })
 
+test('저장하는 동안 부탁한 탭이 닫혔으면 이어서 쓰고, 다음 부탁은 다시 듣는다', async () => {
+  let finish = () => {}
+  const old = openTab(() => new Promise<void>((resolve) => (finish = resolve)))
+  await wait(50)
+  const closed = openTab()
+  await wait(500)
+  closed.close()
+  // 올리던 커밋을 기다리느라 1초를 넘겼다
+  await wait(1000)
+  finish()
+  await wait(50)
+  expect(old.state()).toBe('active')
+
+  const newer = openTab()
+  await wait(50)
+  finish()
+  await wait(50)
+  expect(states(old, newer)).toEqual(['stopped', 'active'])
+})
+
+test('저장하는 동안 effect가 다시 실행됐으면, 앞서 받은 부탁으로 멈추지 않는다', async () => {
+  let finish = () => {}
+  let mode: 'visible' | 'hidden' = 'visible'
+  const wrapper = ({ children }: { children: ReactNode }) => <Activity mode={mode}>{children}</Activity>
+  const save = () => new Promise<void>((resolve) => (finish = resolve))
+  const { result, rerender } = renderHook(() => useOnlyTab(save), { wrapper })
+  await wait(50)
+  const closed = openTab()
+  await wait(50)
+  closed.close()
+  for (mode of ['hidden', 'visible'] as const) {
+    rerender()
+    await wait(50)
+  }
+  finish()
+  await wait(50)
+  expect(result.current).toBe('active')
+})
+
 test.each([996, 997, 998, 999, 1000, 1001])('저장이 뺏기 직전인 %ims에 끝나도 새 탭만 쓴다', async (ms) => {
   const old = openTab(() => new Promise((resolve) => setTimeout(resolve, ms)))
   await wait(50)
