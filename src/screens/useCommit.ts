@@ -11,6 +11,7 @@ import {
 } from '../github/commit'
 import { listDrafts, write, type Draft, type SavedWorkspace } from '../store/db'
 import type { DraftSession } from '../store/session'
+import { lastMessage, rememberMessage } from '../store/workspace'
 import { errorText } from './Notice'
 
 const NAME_TAKEN = '이미 있는 브랜치예요. 다른 이름을 써 주세요'
@@ -63,7 +64,7 @@ interface CommitOptions {
 
 /** 커밋과 PR. 변경 화면을 닫아도 적던 메시지와 올리는 중인 커밋이 남게, 작업 공간이 들고 있는다 */
 export function useCommit({ gh, session, flush, onCommitted, onAuthError }: CommitOptions) {
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState(() => lastMessage(session.workspace().repo))
   // 고르거나 적기 전에는 null이고, 지금 브랜치와 시각에 맞는 것을 보여준다
   const [picked, setPicked] = useState<'new' | 'current' | null>(null)
   const [typedName, setTypedName] = useState<string | null>(null)
@@ -91,6 +92,12 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
 
   const target = picked ?? (session.workspace().branch.startsWith('phone/') ? 'current' : 'new')
   const newBranch = typedName ?? suggestedName
+
+  /** 폰의 브라우저는 뒤로 보낸 페이지를 쉽게 버린다. 적던 메시지도 폰에 적어 둔다 */
+  function writeMessage(text: string) {
+    setMessage(text)
+    rememberMessage(session.workspace().repo, text)
+  }
 
   function suggestName() {
     const name = suggestBranch(new Date())
@@ -200,7 +207,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     // 어디서 갈라져 나왔는지 모르거나 그 이름으로 다시 만든 브랜치면 기본 브랜치로 보낸다
     const base = next.base && next.base !== branch ? next.base : defaultBranch
     unconfirmed.current.clear()
-    setMessage('')
+    writeMessage('')
     setPicked(null)
     setTypedName(null)
     suggestName()
@@ -241,7 +248,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
 
   return {
     message,
-    setMessage,
+    setMessage: writeMessage,
     target,
     setTarget,
     newBranch,

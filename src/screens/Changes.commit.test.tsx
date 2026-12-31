@@ -35,6 +35,7 @@ import {
   readyToCommit,
   REJECTED,
   request,
+  restartApp,
   sent,
   settle,
   stallDrafts,
@@ -44,6 +45,7 @@ import {
   toNew,
   type,
   UNCONFIRMED,
+  usedPhone,
   user,
   whileReading,
 } from './test-changes'
@@ -412,6 +414,91 @@ describe('커밋', () => {
     expect(message().value).toBe('쓰다 만')
     expect(newBranch().value).toBe('feat/a')
     expect(toCurrent().checked).toBe(true)
+  })
+
+  describe('적던 메시지', () => {
+    const KEPT = 'phone-ide:message'
+
+    test('앱을 껐다 켜도 남고, 커밋하면 사라진다. 고른 브랜치는 다시 정한다', async () => {
+      await openApp({ open: A, drafts: [editedA] })
+      await openChanges()
+      await fill(message(), '쓰다 만\n\n본문')
+      await user.click(toCurrent())
+      restartApp()
+      await openChanges()
+      expect(message().value).toBe('쓰다 만\n\n본문')
+      expect(toNew().checked).toBe(true)
+
+      await fill(newBranch(), 'feat/a')
+      await user.click(commitButton())
+      await committedTo('feat/a')
+      expect(localStorage.getItem(KEPT)).toBeNull()
+      restartApp()
+      type(await editorWith(editedA.text), '// 하나 더')
+      leavePage()
+      await openChanges()
+      expect(message().value).toBe('')
+    })
+
+    test('지운 메시지는 되살아나지 않는다', async () => {
+      await openApp({ drafts: [editedA] })
+      await openChanges()
+      await fill(message(), '쓰다 만')
+      await user.clear(message())
+      restartApp()
+      await openChanges()
+      expect(message().value).toBe('')
+    })
+
+    test('커밋이 실패하면 남는다', async () => {
+      await readyToCommit()
+      gh.failWith(new NetworkError())
+      await user.click(commitButton())
+      await screen.findByText(UNCONFIRMED)
+      gh.failWith(null)
+      restartApp()
+      await openChanges()
+      expect(message().value).toBe('고침')
+    })
+
+    test('다른 레포에서는 보이지 않는다. 돌아오면 그대로 있다', async () => {
+      await openApp({ open: A, drafts: [editedA] })
+      await openChanges()
+      await fill(message(), 'apco에 쓰다 만')
+      await closeChanges()
+      for (const [repo, shown] of [
+        ['me/solo', ''],
+        ['me/apco', 'apco에 쓰다 만'],
+      ]) {
+        await tap('파일 목록')
+        await tap('레포 바꾸기')
+        await tap(repo)
+        if (repo === 'me/apco') await tap(/main$/)
+        await tap(/A\.java/)
+        type(await editorWith(repo === 'me/solo' ? 'class A {}\n' : editedA.text), '// 고침')
+        leavePage()
+        await openChanges()
+        expect(message().value).toBe(shown)
+        await closeChanges()
+      }
+    })
+
+    test('폰에 적지 못해도 커밋할 수 있다', async () => {
+      await usedPhone({ open: A, drafts: [editedA] })
+      const denied = () => {
+        throw new DOMException('막힘', 'SecurityError')
+      }
+      for (const method of ['getItem', 'setItem', 'removeItem'] as const) {
+        vi.spyOn(Storage.prototype, method).mockImplementation(denied)
+      }
+      restartApp()
+      await openChanges()
+      await fill(message(), '고침')
+      await fill(newBranch(), 'feat/a')
+      await user.click(commitButton())
+      await committedTo('feat/a')
+      expect(sent('POST git/commits')[0][2]).toMatchObject({ message: '고침' })
+    })
   })
 
   test('한글 이름의 새 브랜치에 커밋하고, 이어서 그 브랜치에 또 커밋한다', async () => {

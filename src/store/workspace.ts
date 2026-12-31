@@ -37,21 +37,32 @@ export function newPathError(path: string, existing: string[]): string | null {
 }
 
 const OPEN_FILE = 'phone-ide:open'
+const MESSAGE = 'phone-ide:message'
 
-export function rememberOpenFile(repo: string, path: string): void {
+/** 어느 레포의 것인지와 함께 하나만 적어 둔다. 비었으면 지운다 */
+function remember(key: string, repo: string, text: string): void {
   try {
-    write(() => localStorage.setItem(OPEN_FILE, JSON.stringify([repo, path])))
+    write(() => (text ? localStorage.setItem(key, JSON.stringify([repo, text])) : localStorage.removeItem(key)))
   } catch {
-    // 못 적으면 다음에 파일 대신 목록이 열릴 뿐이다
+    // 못 적으면 다음에 파일 대신 목록이 열리거나, 커밋 메시지를 다시 적을 뿐이다
   }
 }
 
-/** 이 레포에서 마지막에 열었던 파일의 경로 */
-export function lastOpenFile(repo: string): string | null {
+function recall(key: string, repo: string): string | null {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(OPEN_FILE) ?? 'null')
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
     return Array.isArray(saved) && saved[0] === repo && typeof saved[1] === 'string' ? saved[1] : null
   } catch {
     return null
   }
 }
+
+export const rememberOpenFile = (repo: string, path: string) => remember(OPEN_FILE, repo, path)
+
+/** 이 레포에서 마지막에 열었던 파일의 경로 */
+export const lastOpenFile = (repo: string) => recall(OPEN_FILE, repo)
+
+export const rememberMessage = (repo: string, message: string) => remember(MESSAGE, repo, message)
+
+/** 이 레포에서 적다 만 커밋 메시지 */
+export const lastMessage = (repo: string) => recall(MESSAGE, repo) ?? ''

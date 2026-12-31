@@ -39,6 +39,8 @@ const writes: [string, (page: Page) => unknown][] = [
   ['되돌리기', (page) => page.deleteDraft('me/a', 'main', 'A.java')],
   ['커밋 정리', (page) => page.settleCommit([draft], { ...workspace, branch: 'phone/x' })],
   ['마지막에 연 파일', (page) => page.rememberOpenFile('me/a', 'B.java')],
+  ['적던 커밋 메시지', (page) => page.rememberMessage('me/a', '옛 메시지에 이어서')],
+  ['보낸 커밋 메시지 지우기', (page) => page.rememberMessage('me/a', '')],
 ]
 
 test.each(writes)('멈춘 뒤에는 쓰지 않는다: %s', async (_, write) => {
@@ -47,6 +49,7 @@ test.each(writes)('멈춘 뒤에는 쓰지 않는다: %s', async (_, write) => {
   await page.saveWorkspace(workspace)
   await page.putDraft(draft)
   page.rememberOpenFile('me/a', 'A.java')
+  page.rememberMessage('me/a', '새 탭에서 적던 메시지')
   const before = await everythingStored()
 
   page.stopWriting()
