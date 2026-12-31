@@ -156,6 +156,36 @@ test('본문을 받다가 끊기면 NetworkError', async () => {
   expect(await caught(createGitHub('t', fn).listRepos())).toBeInstanceOf(NetworkError)
 })
 
+describe('요청 하나가 60초를 넘기면 그만두고 NetworkError', () => {
+  // fetch는 그만두라는 신호를 받으면 기다리던 답도, 받던 본문도 실패로 끝낸다
+  const noAnswer = (signal: AbortSignal) =>
+    new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  const halfAnswer = async (signal: AbortSignal) =>
+    new Response(new ReadableStream({ start: (c) => signal.addEventListener('abort', () => c.error(signal.reason)) }))
+
+  test.each([
+    ['답이 오지 않을 때', noAnswer],
+    ['본문이 오다 멈췄을 때', halfAnswer],
+  ])('%s', async (_, respond) => {
+    const clocks: AbortController[] = []
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const clock = new AbortController()
+      clocks.push(clock)
+      return clock.signal
+    })
+    onTestFinished(() => timeout.mockRestore())
+    // 첫 페이지는 잘 받고 둘째 페이지에서 멈춘다
+    const { fn } = fakeFetch(json([], 200, { Link: `<${API}/user/repos?page=2>; rel="next"` }))
+    const fetchFn = vi.fn(fn).mockImplementationOnce(fn).mockImplementationOnce((_url, init) => respond(init!.signal!))
+    const failure = caught(createGitHub(TOKEN, fetchFn).listRepos())
+    await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(2))
+    expect(timeout.mock.calls).toEqual([[60_000], [60_000]])
+
+    clocks[1].abort(new DOMException('시간이 다 됐다', 'TimeoutError'))
+    expect(await failure).toBeInstanceOf(NetworkError)
+  })
+})
+
 test('loadTree는 blob만 돌려주고 mode를 보존한다', async () => {
   const { fn, calls } = fakeFetch(
     json({ object: { sha: 'head1' } }),

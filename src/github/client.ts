@@ -32,6 +32,8 @@ export interface GitHub {
 
 const API = 'https://api.github.com'
 const MAX_FILE_SIZE = 1_048_576
+/** 멈춘 연결을 이보다 오래 기다리지 않는다. 기다리는 동안에는 커밋하는 칸이 잠겨 있다 */
+const TIMEOUT_MS = 60_000
 
 export function refPath(branch: string): string {
   return `heads/${branch.split('/').map(encodeURIComponent).join('/')}`
@@ -49,6 +51,7 @@ export function createGitHub(token: string, fetchFn: typeof fetch = fetch): GitH
         cache: 'no-store',
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       })
       text = await res.text()
     } catch {
