@@ -1,6 +1,6 @@
 import { createFakeGitHub, type FakeGitHub } from '../../dev/fakeGitHub'
-import { ApiError, AuthError, NetworkError, type GitHub } from '../github/client'
-import { getLastWorkspace, getWorkspace, putDraft, type Draft } from './db'
+import { ApiError, AuthError, NetworkError } from '../github/client'
+import { getLastWorkspace, getWorkspace, putDraft, saveWorkspace, type Draft } from './db'
 import { newPathError, openWorkspace } from './workspace'
 
 const repo = { fullName: 'me/apco', defaultBranch: 'main' }
@@ -14,7 +14,14 @@ describe('openWorkspace', () => {
 
   const moveMain = () => gh.moveBranch('me/apco', 'main', { 'A.java': '남이 고침' })
 
-  test('브랜치의 지금 커밋으로 열고 마지막 작업 공간으로 저장한다', async () => {
+  /** 브랜치를 열고, 세션이 하듯 폰에 적는다 */
+  async function visit(branch: string) {
+    const ws = await openWorkspace(gh, repo, branch)
+    await saveWorkspace(ws)
+    return ws
+  }
+
+  test('브랜치의 지금 커밋을 연다. 읽기만 하고 아무것도 적지 않는다', async () => {
     const ws = await openWorkspace(gh, { fullName: 'me/apco', defaultBranch: 'dev' }, 'main')
     expect(ws).toEqual({
       repo: 'me/apco',
@@ -22,74 +29,55 @@ describe('openWorkspace', () => {
       defaultBranch: 'dev',
       tree: await gh.loadTree('me/apco', 'main'),
     })
-    expect(await getLastWorkspace()).toEqual(ws)
+    expect(await getWorkspace('me/apco', 'main')).toBeNull()
+    expect(await getLastWorkspace()).toBeNull()
   })
 
   test('초안이 있으면 원격이 바뀌어도 처음 연 커밋을 고정한다', async () => {
-    const first = await openWorkspace(gh, repo, 'main')
+    const first = await visit('main')
     await putDraft(draft)
     moveMain()
     expect(await openWorkspace(gh, repo, 'main')).toEqual(first)
   })
 
   test('초안이 있으면 인터넷이나 토큰 없이도 열린다', async () => {
-    const first = await openWorkspace(gh, repo, 'main')
+    const first = await visit('main')
     await putDraft(draft)
     gh.failWith(new AuthError())
     expect(await openWorkspace(gh, repo, 'main')).toEqual(first)
   })
 
-  test('초안이 없으면 바뀐 원격을 따라간다', async () => {
-    const first = await openWorkspace(gh, repo, 'main')
+  test('초안이 없으면 바뀐 원격을 따라간다. 폰에 적어 둔 것은 그대로다', async () => {
+    const first = await visit('main')
     await putDraft({ ...draft, branch: 'dev' })
     moveMain()
     const second = await openWorkspace(gh, repo, 'main')
     expect(second.tree).toEqual(await gh.loadTree('me/apco', 'main'))
     expect(second.tree.headSha).not.toBe(first.tree.headSha)
-    expect(await getWorkspace('me/apco', 'main')).toEqual(second)
+    expect(await getWorkspace('me/apco', 'main')).toEqual(first)
   })
 
-  test('초안 없이 인터넷이 끊기면 저장된 작업 공간을 열고, 그것이 마지막 작업 공간이 된다', async () => {
-    const main = await openWorkspace(gh, repo, 'main')
-    await openWorkspace(gh, repo, 'dev')
+  test('초안 없이 인터넷이 끊기면 저장된 작업 공간을 연다', async () => {
+    const main = await visit('main')
     gh.failWith(new NetworkError())
     expect(await openWorkspace(gh, repo, 'main')).toEqual(main)
-    expect(await getLastWorkspace()).toEqual(main)
   })
 
   test('저장된 적 없는 브랜치는 인터넷이 끊기면 열 수 없다', async () => {
-    await openWorkspace(gh, repo, 'main')
+    await visit('main')
     const error = new NetworkError()
     gh.failWith(error)
     await expect(openWorkspace(gh, repo, 'dev')).rejects.toBe(error)
-    expect((await getLastWorkspace())?.branch).toBe('main')
   })
 
   test.each([new AuthError(), new ApiError(404, 'Not Found'), new ApiError(500, 'x')])(
     '인터넷 문제가 아니면 저장된 작업 공간이 있어도 오류를 낸다 (%#)',
     async (error) => {
-      await openWorkspace(gh, repo, 'main')
+      await visit('main')
       gh.failWith(error)
       await expect(openWorkspace(gh, repo, 'main')).rejects.toBe(error)
     },
   )
-
-  test('먼저 열던 것이 늦게 끝나도 마지막 작업 공간은 나중에 연 것이다', async () => {
-    let finish!: () => void
-    const slow: GitHub = {
-      ...gh,
-      loadTree: async (...args) => {
-        await new Promise<void>((resolve) => (finish = resolve))
-        return gh.loadTree(...args)
-      },
-    }
-    const first = openWorkspace(slow, repo, 'main')
-    await vi.waitUntil(() => finish)
-    await openWorkspace(gh, repo, 'dev')
-    finish()
-    await first
-    expect((await getLastWorkspace())?.branch).toBe('dev')
-  })
 })
 
 describe('newPathError', () => {

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AuthError, type GitHub, type Repo } from '../github/client'
 import type { SavedWorkspace } from '../store/db'
 import { openWorkspace } from '../store/workspace'
 import { errorText, Notice } from './Notice'
+import { useBackToClose } from './useBackToClose'
 import { useLatestJob } from './useLatestJob'
 
 interface RepoPickerProps {
@@ -14,28 +15,35 @@ interface RepoPickerProps {
   onOpen(workspace: SavedWorkspace): void
   onAuthError(): void
   onLogout(): Promise<void>
+  /** 레포를 바꾸지 않고 하던 편집으로 돌아간다. 돌아갈 편집이 없으면 없다 */
+  onClose?(): void
 }
 
-export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, onLogout }: RepoPickerProps) {
+export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, onLogout, onClose }: RepoPickerProps) {
   const startJob = useLatestJob()
+  // 로그아웃하는 동안 누른 것은 하지 않는다. 떠난 뒤에 끝나면 다음 화면을 바꿔 버린다
+  const leaving = useRef(false)
   const [repos, setRepos] = useState(received)
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<{ repo: Repo; branches: string[] } | null>(null)
-  const [busy, setBusy] = useState(false)
+  // 답을 기다리는 중. row는 누른 레포나 브랜치다
+  const [busy, setBusy] = useState<{ row?: string } | null>(null)
   const [failure, setFailure] = useState<{ text: string; retry?: () => void } | null>(null)
 
-  async function attempt(job: (isStale: () => boolean) => Promise<void>) {
+  async function attempt(job: (isStale: () => boolean) => Promise<void>, row?: string) {
+    if (leaving.current) return
     const isStale = startJob()
-    setBusy(true)
+    setBusy({ row })
     setFailure(null)
     try {
       await job(isStale)
     } catch (e) {
       if (isStale()) return
+      setBusy(null)
       if (e instanceof AuthError) return onAuthError()
-      setFailure({ text: errorText(e), retry: () => void attempt(job) })
+      setFailure({ text: errorText(e), retry: () => void attempt(job, row) })
     }
-    if (!isStale()) setBusy(false)
+    if (!isStale()) setBusy(null)
   }
 
   useEffect(() => {
@@ -59,11 +67,30 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
       if (branches.length === 1) return open(repo, branches[0], isStale)
       const isDefault = (branch: string) => Number(branch === repo.defaultBranch)
       setPicked({ repo, branches: [...branches].sort((a, b) => isDefault(b) - isDefault(a)) })
+    }, repo.fullName)
+
+  const logout = () =>
+    attempt(async () => {
+      leaving.current = true
+      try {
+        await onLogout()
+      } catch (e) {
+        leaving.current = false
+        throw e
+      }
     })
+
+  const close = useBackToClose(onClose !== undefined, () => {
+    // 토큰을 지우는 잠깐은 닫지 않는다. 편집으로 돌려보내면 곧 편집기가 사라진다
+    if (leaving.current) return
+    // 열던 브랜치가 늦게 와서 편집 중인 화면을 바꿔치면 안 된다
+    startJob()
+    onClose?.()
+  })
 
   function backToRepos() {
     startJob()
-    setBusy(false)
+    setBusy(null)
     setFailure(null)
     setPicked(null)
   }
@@ -74,13 +101,21 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
   return (
     <main className="repo-picker">
       <header>
-        <h1>{picked ? picked.repo.fullName : '레포 고르기'}</h1>
+        {onClose && (
+          <button type="button" aria-label="닫기" onClick={close}>
+            ✕
+          </button>
+        )}
+        <div className="repo-picker-title">
+          <h1>{picked ? picked.repo.fullName : '레포 고르기'}</h1>
+          {picked && <p>브랜치를 골라 주세요</p>}
+        </div>
         {picked ? (
           <button type="button" onClick={backToRepos}>
             다른 레포 고르기
           </button>
         ) : (
-          <button type="button" onClick={() => void attempt(onLogout)}>
+          <button type="button" onClick={() => void logout()}>
             로그아웃
           </button>
         )}
@@ -89,18 +124,19 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
       {failure && <Notice text={failure.text} onRetry={failure.retry} />}
       {busy && <p role="status">불러오는 중이에요</p>}
       {picked ? (
-        <>
-          <p>브랜치를 골라 주세요</p>
-          <ul className="branches">
-            {picked.branches.map((branch) => (
-              <li key={branch}>
-                <button type="button" onClick={() => void attempt((isStale) => open(picked.repo, branch, isStale))}>
-                  {branch}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
+        <ul className="branches">
+          {picked.branches.map((branch) => (
+            <li key={branch}>
+              <button
+                type="button"
+                aria-busy={busy?.row === branch || undefined}
+                onClick={() => void attempt((isStale) => open(picked.repo, branch, isStale), branch)}
+              >
+                {branch}
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : repos?.length === 0 ? (
         <p>토큰으로 열 수 있는 레포가 없어요. 토큰을 만들 때 레포를 골랐는지 확인해 주세요</p>
       ) : (
@@ -119,7 +155,7 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
             <ul className="repos">
               {found.map((repo) => (
                 <li key={repo.fullName}>
-                  <button type="button" onClick={() => void pickRepo(repo)}>
+                  <button type="button" aria-busy={busy?.row === repo.fullName || undefined} onClick={() => void pickRepo(repo)}>
                     {repo.fullName}
                   </button>
                 </li>

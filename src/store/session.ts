@@ -1,4 +1,13 @@
-import { deleteDraft, listDrafts, putDraft, settleCommit, type Draft, type SavedWorkspace } from './db'
+import {
+  deleteDraft,
+  getWorkspace,
+  listDrafts,
+  putDraft,
+  saveWorkspace,
+  settleCommit,
+  type Draft,
+  type SavedWorkspace,
+} from './db'
 
 type OpenedFile = { path: string; mode: string; baseText: string | null }
 
@@ -11,8 +20,13 @@ export interface DraftSession {
   settle(committed: Draft[], next: SavedWorkspace): Promise<void>
 }
 
+/** 만들자마자 작업 공간을 폰에 적으므로, 정말로 여는 작업 공간에만 만든다 */
 export function createDraftSession(workspace: SavedWorkspace): DraftSession {
   let current = workspace
+  // 폰에 적힌 이 브랜치의 커밋이 current의 커밋인지. 다른 커밋에 초안이 붙으면 그사이 남이 고친 것을 되돌리게 된다
+  let pinned = false
+  // 마지막 작업 공간으로 적었는지
+  let recorded = false
   const files = new Map<string, OpenedFile>()
   let tail: Promise<unknown> = Promise.resolve()
 
@@ -22,6 +36,21 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
     tail = result.catch(() => {})
     return result
   }
+
+  async function record() {
+    try {
+      await saveWorkspace(current)
+      pinned = recorded = true
+    } catch (e) {
+      // 다시 적지 못했을 뿐 같은 커밋이 이미 있으면, 초안은 적어도 된다
+      const stored = await getWorkspace(current.repo, current.branch)
+      pinned = stored?.tree.headSha === current.tree.headSha
+      if (!pinned) throw e
+    }
+  }
+
+  // 적지 못해도 읽을 수는 있다. 초안을 저장할 때 다시 적어 본다
+  void enqueue(record)
 
   return {
     workspace: () => current,
@@ -39,8 +68,11 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
       return enqueue(async () => {
         const file = files.get(path)
         if (!file) throw new Error(`열지 않은 파일은 저장할 수 없습니다: ${path}`)
+        if (!pinned && text !== file.baseText) await record()
         const { repo, branch } = current
         await putDraft({ repo, branch, path, mode: file.mode, baseText: file.baseText, text })
+        // 화면이 사라지는 중일 수 있으니 급한 초안부터 적고 나서 다시 적어 본다
+        if (!recorded) void enqueue(record)
       })
     },
 

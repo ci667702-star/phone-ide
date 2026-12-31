@@ -1,0 +1,159 @@
+import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { RegisterSWOptions } from 'vite-plugin-pwa/types'
+import { UpdateNotice } from './UpdateNotice'
+
+const sw = vi.hoisted(() => ({
+  needRefresh: false,
+  options: {} as RegisterSWOptions,
+  update: vi.fn(async () => {}),
+}))
+
+vi.mock('virtual:pwa-register/react', () => ({
+  useRegisterSW: (options: RegisterSWOptions) => {
+    sw.options = options
+    return { needRefresh: [sw.needRefresh, () => {}], updateServiceWorker: sw.update }
+  },
+}))
+
+const reload = vi.fn()
+
+/** 서비스 워커가 이 페이지를 맡고 있는지 */
+function setController(controller: object | null, waiting: object | null = null) {
+  const value = { controller, getRegistration: async () => ({ waiting }) }
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value })
+}
+
+beforeEach(() => {
+  setController({})
+  sw.needRefresh = true
+  sw.update.mockClear()
+  reload.mockClear()
+  vi.stubGlobal('location', { reload })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const button = () => screen.getByRole('button', { name: '새로고침' })
+const failureText = '폰에 저장하지 못해서 새로고침하지 않았어요'
+
+/** 새 버전이 화면을 넘겨받았을 때 */
+const takeOver = () => act(async () => sw.options.onNeedReload!())
+
+test('새 버전이 없으면 아무것도 그리지 않는다', () => {
+  sw.needRefresh = false
+  const { container } = render(<UpdateNotice beforeReload={async () => {}} />)
+  expect(container.innerHTML).toBe('')
+})
+
+test('새 버전이 기다리면 알리고, 저절로 바꾸지 않는다', () => {
+  const beforeReload = vi.fn(async () => {})
+  const { container } = render(<UpdateNotice beforeReload={beforeReload} />)
+
+  expect(container.querySelector('.update-notice')?.textContent).toContain('새 버전이 있어요')
+  expect(button()).toBeTruthy()
+  expect(beforeReload).not.toHaveBeenCalled()
+  expect(sw.update).not.toHaveBeenCalled()
+})
+
+test('새로고침: 저장이 끝난 뒤에야 새 버전으로 바꾸고 다시 연다', async () => {
+  let saved = () => {}
+  render(<UpdateNotice beforeReload={() => new Promise<void>((resolve) => (saved = resolve))} />)
+
+  await userEvent.click(button())
+  expect(sw.update).not.toHaveBeenCalled()
+  await act(async () => saved())
+  expect(sw.update).toHaveBeenCalledTimes(1)
+  expect(reload).not.toHaveBeenCalled()
+
+  // 다시 열기 직전에도, 그사이에 친 글을 저장한다
+  await takeOver()
+  expect(reload).not.toHaveBeenCalled()
+  await act(async () => saved())
+  expect(reload).toHaveBeenCalledTimes(1)
+})
+
+test('저장에 실패하면 바꾸지도 다시 열지도 않고 알린다. 다시 누르면 다시 해 본다', async () => {
+  const beforeReload = vi.fn(async () => {})
+  beforeReload.mockRejectedValueOnce(new Error('저장 실패'))
+  render(<UpdateNotice beforeReload={beforeReload} />)
+
+  await userEvent.click(button())
+  expect(screen.getByRole('alert').textContent).toBe(failureText)
+  expect(sw.update).not.toHaveBeenCalled()
+  expect(reload).not.toHaveBeenCalled()
+
+  await userEvent.click(button())
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(sw.update).toHaveBeenCalledTimes(1)
+})
+
+test('누르지 않은 탭은 새 버전이 넘겨받아도 그대로 있고, 그 탭의 버튼으로 저장하고 다시 연다', async () => {
+  const beforeReload = vi.fn(async () => {})
+  render(<UpdateNotice beforeReload={beforeReload} />)
+
+  await takeOver()
+  expect(beforeReload).not.toHaveBeenCalled()
+  expect(reload).not.toHaveBeenCalled()
+  expect(screen.getByRole('status').textContent).toBe('새 버전이 있어요')
+
+  // 새 버전은 이미 넘겨받았으므로 바로 다시 연다
+  await userEvent.click(button())
+  expect(beforeReload).toHaveBeenCalledTimes(1)
+  expect(reload).toHaveBeenCalledTimes(1)
+  expect(sw.update).not.toHaveBeenCalled()
+})
+
+test('눌렀어도 저장에 실패한 탭은, 다른 탭에서 바꿔도 다시 열지 않는다', async () => {
+  const beforeReload = vi.fn(async () => {})
+  beforeReload.mockRejectedValueOnce(new Error('저장 실패'))
+  render(<UpdateNotice beforeReload={beforeReload} />)
+
+  await userEvent.click(button())
+  await takeOver()
+  expect(beforeReload).toHaveBeenCalledTimes(1)
+  expect(reload).not.toHaveBeenCalled()
+})
+
+test('누른 탭에서 다시 열기 직전의 저장이 실패하면 알리고, 버튼으로 다시 연다', async () => {
+  const beforeReload = vi.fn(async () => {})
+  render(<UpdateNotice beforeReload={beforeReload} />)
+  await userEvent.click(button())
+
+  beforeReload.mockRejectedValueOnce(new Error('저장 실패'))
+  await takeOver()
+  expect(screen.getByRole('alert').textContent).toBe(failureText)
+  expect(reload).not.toHaveBeenCalled()
+
+  await userEvent.click(button())
+  expect(reload).toHaveBeenCalledTimes(1)
+})
+
+test('서비스 워커가 맡지 않은 페이지에서는 저장하고, 새 버전이 켜진 뒤에 직접 다시 연다', async () => {
+  const waiting = Object.assign(new EventTarget(), { state: 'installed' })
+  const change = (state: string) =>
+    act(async () => {
+      waiting.state = state
+      waiting.dispatchEvent(new Event('statechange'))
+    })
+  setController(null, waiting)
+  let saved = () => {}
+  render(<UpdateNotice beforeReload={() => new Promise<void>((resolve) => (saved = resolve))} />)
+
+  await userEvent.click(button())
+  expect(sw.update).not.toHaveBeenCalled()
+  await act(async () => saved())
+  expect(sw.update).toHaveBeenCalledTimes(1)
+  // 켜지기 전에 다시 열면 옛 버전이 열린다
+  await change('activating')
+  expect(reload).not.toHaveBeenCalled()
+  await change('activated')
+  expect(reload).toHaveBeenCalledTimes(1)
+})
+
+test('서비스 워커가 맡지 않은 페이지에서 기다리는 것이 없으면 저장한 뒤 바로 다시 연다', async () => {
+  setController(null)
+  render(<UpdateNotice beforeReload={async () => {}} />)
+
+  await userEvent.click(button())
+  expect(reload).toHaveBeenCalledTimes(1)
+})

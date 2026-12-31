@@ -21,6 +21,8 @@
 .file-actions {
   display: flex;
   align-items: center;
+  /* 위쪽 줄의 버튼과 오른쪽 끝을 맞춘다 */
+  padding-right: 4px;
 }
 
 /* 편집기와 목록을 덮는다. 화면 키보드가 뜨면 자리가 없으므로 아무것도 붙박아 두지 않고 통째로 스크롤한다 */
@@ -52,10 +54,6 @@
   color: var(--focus);
   font: inherit;
   touch-action: manipulation;
-}
-
-.changes button:disabled {
-  opacity: 0.5;
 }
 
 .changes :focus-visible,
@@ -284,7 +282,6 @@
 .changes .commit:disabled {
   background: var(--line);
   color: var(--soft);
-  opacity: 1;
 }
 
 .changes .primary {

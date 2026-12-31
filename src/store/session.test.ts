@@ -1,4 +1,12 @@
-import { getLastWorkspace, listDrafts, putDraft, type Draft, type SavedWorkspace } from './db'
+import {
+  getLastWorkspace,
+  getWorkspace,
+  listDrafts,
+  putDraft,
+  saveWorkspace,
+  type Draft,
+  type SavedWorkspace,
+} from './db'
 import { createDraftSession } from './session'
 
 const d: Draft = { repo: 'me/app', branch: 'main', path: 'A.java', mode: '100644', baseText: 'a', text: 'b' }
@@ -20,6 +28,86 @@ function start() {
   s.open(file, main)
   return s
 }
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+test('만들면 가장 먼저 작업 공간을 적고, 마지막 작업 공간으로 삼는다', async () => {
+  await saveWorkspace(next)
+  await createDraftSession(main).drafts()
+  expect(await getLastWorkspace()).toEqual(main)
+})
+
+describe('작업 공간을 적지 못하면', () => {
+  const older: SavedWorkspace = { ...main, tree: { ...main.tree, headSha: 'c0', treeSha: 't0' } }
+
+  // 초안은 적을 수 있는데 작업 공간만 적지 못한다
+  function breakWorkspaces() {
+    const { put } = IDBObjectStore.prototype
+    return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+      if (this.name === 'workspaces') throw new DOMException('가득 찼다', 'QuotaExceededError')
+      return put.apply(this, args)
+    })
+  }
+
+  test.each([
+    ['아무 커밋도 없으면', null],
+    ['다른 커밋이 있으면', older],
+  ])('저장소에 %s 초안을 적지 않고, 적을 수 있게 되면 함께 적는다', async (_, stored) => {
+    if (stored) await saveWorkspace(stored)
+    const broken = breakWorkspaces()
+    const s = start()
+    await expect(s.save('A.java', 'b')).rejects.toThrow('가득 찼다')
+    expect(await listDrafts('me/app', 'main')).toEqual([])
+    expect(await getWorkspace('me/app', 'main')).toEqual(stored)
+
+    broken.mockRestore()
+    await s.save('A.java', 'b')
+    expect(await listDrafts('me/app', 'main')).toEqual([d])
+    expect(await getLastWorkspace()).toEqual(main)
+  })
+
+  test('같은 커밋이 이미 있으면 초안부터 바로 적는다. 화면이 사라지는 중이면 다음 요청을 보낼 틈이 없다', async () => {
+    await saveWorkspace(main)
+    const broken = breakWorkspaces()
+    const s = start()
+    await s.drafts()
+    broken.mockClear()
+    await s.save('A.java', 'b')
+    expect((broken.mock.contexts[0] as IDBObjectStore).name).toBe('drafts')
+    expect(await listDrafts('me/app', 'main')).toEqual([d])
+  })
+
+  test('나중에라도 적을 수 있게 되면 마지막 작업 공간으로 삼는다', async () => {
+    await saveWorkspace(main)
+    await saveWorkspace(next)
+    const broken = breakWorkspaces()
+    const s = start()
+    await s.save('A.java', 'b')
+    expect(await getLastWorkspace()).toEqual(next)
+
+    broken.mockRestore()
+    await s.save('A.java', 'bc')
+    await s.drafts()
+    expect(await getLastWorkspace()).toEqual(main)
+  })
+
+  test('원래대로 되돌린 글은 적을 것이 없으니 실패가 아니다', async () => {
+    breakWorkspaces()
+    await start().save('A.java', 'a')
+  })
+})
+
+test('작업 공간은 한 번만 적는다', async () => {
+  const s = start()
+  await s.drafts()
+  const put = vi.spyOn(IDBObjectStore.prototype, 'put')
+  await s.save('A.java', 'b')
+  await s.save('A.java', 'bc')
+  await s.drafts()
+  expect(put.mock.contexts.map((store) => (store as IDBObjectStore).name)).toEqual(['drafts', 'drafts'])
+})
 
 test('정리하는 사이에 온 저장은 새 브랜치에 적힌다', async () => {
   const s = start()
@@ -79,7 +167,7 @@ test('정리에 실패하면 작업 공간과 기준 내용이 그대로다', as
   await s.save('A.java', 'b')
   await expect(s.settle([d], broken)).rejects.toThrow()
   expect(s.workspace()).toEqual(main)
-  expect(await getLastWorkspace()).toBeNull()
+  expect(await getLastWorkspace()).toEqual(main)
   await s.save('A.java', 'bc')
   expect(await listDrafts('me/app', 'main')).toEqual([{ ...d, text: 'bc' }])
   await s.save('A.java', 'a')

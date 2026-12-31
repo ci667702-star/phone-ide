@@ -24,6 +24,8 @@ interface FileListProps {
   drafts: Draft[]
   /** 열려 있는 파일. 없으면 목록을 닫을 수 없다 */
   openPath: string | null
+  /** 눌러서 여는 중인 파일 */
+  openingPath?: string
   /** 변경 화면이 위를 덮고 있거나, 되돌리는 중이라 쓸 수 없다 */
   covered: boolean
   /** 커밋이 올라가 정리될 때까지는 레포를 떠날 수 없다 */
@@ -94,7 +96,12 @@ export function FileList(props: FileListProps) {
         <ul>
           {found.slice(0, MAX_ROWS).map((path) => (
             <li key={path}>
-              <button type="button" className="file-row" onClick={() => props.onPick(path)}>
+              <button
+                type="button"
+                className="file-row"
+                aria-busy={path === props.openingPath || undefined}
+                onClick={() => props.onPick(path)}
+              >
                 {changed.has(path) && <Unsynced />}
                 <span className="file-name">{fileName(path)}</span>
                 <span className="file-folder">{lastFolders(path)}</span>
@@ -141,7 +148,9 @@ function NewFileForm({ openPath, onCreate }: Pick<FileListProps, 'openPath' | 'o
           {error}
         </p>
       )}
-      <button type="submit">만들기</button>
+      <button type="submit" className="primary">
+        만들기
+      </button>
     </form>
   )
 }

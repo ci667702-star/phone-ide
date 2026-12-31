@@ -33,7 +33,7 @@ interface WorkspaceProps {
   session: DraftSession
   /** 이어서 열 파일. null이면 목록부터 보여준다 */
   initialPath: string | null
-  /** 연결 화면이 떠 있는 동안 true. 편집기와 저장 전 글자를 잃지 않게, 없애지 않고 숨긴다 */
+  /** 연결 화면이나 레포 화면이 떠 있는 동안 true. 편집기와 저장 전 글자를 잃지 않게, 없애지 않고 숨긴다 */
   hidden: boolean
   onAuthError(): void
   onChangeRepo(): void
@@ -61,8 +61,11 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   const [file, setFile] = useState<OpenFile | null>(null)
   const [view, setView] = useState<EditorView | null>(null)
   const [drafts, setDrafts] = useState<Draft[]>([])
+  // 초안을 읽지 못한 까닭. 그동안은 목록에 ●와 새 파일이 빠져 있을 수 있다
+  const [draftsError, setDraftsError] = useState<unknown>(null)
   const [listOpen, setListOpen] = useState(initialPath === null)
-  const [opening, setOpening] = useState(false)
+  // 파일을 여는 중. path는 목록에서 누른 파일이다
+  const [opening, setOpening] = useState<{ path?: string } | null>(null)
   const [failure, setFailure] = useState<{ text: string; retryPath?: string } | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
   const [changesOpen, setChangesOpen] = useState(false)
@@ -70,16 +73,29 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   const commit = useCommit({ gh, session, flush, onCommitted: refreshDrafts, onAuthError })
 
   useEffect(() => {
-    void refreshDrafts()
-    if (initialPath !== null) void openFile(initialPath)
+    if (initialPath === null) void refreshDrafts()
+    else void openFile(initialPath)
   }, [])
 
   // 파일을 바꾸거나 화면을 떠나면 그 파일의 자동 저장을 끝낸다
   useEffect(() => () => file?.autosave.dispose(), [file])
 
-  function refreshDrafts(): Promise<void> {
-    // 못 읽으면 ●만 늦게 바뀐다. 저장은 이미 끝났다
-    return session.drafts().then(setDrafts, () => {})
+  /** 초안을 읽고, 화면의 ●와 새 파일도 그에 맞춘다 */
+  async function readDrafts(): Promise<Draft[]> {
+    try {
+      const drafts = await session.drafts()
+      setDrafts(drafts)
+      setDraftsError(null)
+      return drafts
+    } catch (e) {
+      setDraftsError(e)
+      throw e
+    }
+  }
+
+  async function refreshDrafts() {
+    // 못 읽었으면 목록이 알린다
+    await readDrafts().catch(() => {})
   }
 
   async function save(file: OpenFile, text: string) {
@@ -107,7 +123,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
 
   /** 여는 중이던 것을 그만두고 새 일을 시작한다 */
   function cancelOpening() {
-    setOpening(false)
+    setOpening(null)
     setFailure(null)
     return startJob()
   }
@@ -122,7 +138,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     // 저장이 끝난 바로 그때 바꾼다. 미루면 그 틈에 친 글자가 저장에 실패했을 때 남은 곳이 없다
     flushSync(() => {
       setFile(next)
-      setOpening(false)
+      setOpening(null)
       setListOpen(false)
     })
     rememberOpenFile(session.workspace().repo, path)
@@ -135,21 +151,21 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     retryPath?: string,
   ): Promise<OpenFile | string | null> {
     const isStale = cancelOpening()
-    setOpening(true)
+    setOpening({ path: retryPath })
     try {
       for (;;) {
         const workspace = session.workspace()
-        const content = await read(workspace, await session.drafts())
+        const content = await read(workspace, await readDrafts())
         if (isStale()) return null
         if (content === null || typeof content === 'string') {
-          setOpening(false)
+          setOpening(null)
           setListOpen(true)
           return content
         }
         const saved = await flush()
         if (isStale()) return null
         if (!saved) {
-          setOpening(false)
+          setOpening(null)
           setListOpen(false)
           return null
         }
@@ -159,7 +175,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       }
     } catch (e) {
       if (isStale()) return null
-      setOpening(false)
+      setOpening(null)
       if (e instanceof AuthError) {
         // 새 토큰을 받으면 열려 있던 파일로 돌아온다
         setListOpen(file === null)
@@ -200,17 +216,20 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     void flush()
   }
 
-  function closeList() {
+  const closeList = useBackToClose(listOpen && file !== null, () => {
+    // 열린 파일이 없으면 목록 뒤에 보여줄 것이 없다
+    if (!file) return
     cancelOpening()
     setListOpen(false)
-  }
+  })
 
   async function changeRepo() {
     const isStale = cancelOpening()
     const saved = await flush()
     if (isStale()) return
+    // 저장하지 못했거나 레포를 바꾸지 않고 돌아오면, 열려 있던 파일을 보여준다
+    setListOpen(file === null)
     if (saved) onChangeRepo()
-    else setListOpen(false)
   }
 
   async function openChanges() {
@@ -294,6 +313,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             workspace={session.workspace()}
             drafts={drafts}
             openPath={file?.path ?? null}
+            openingPath={opening?.path}
             covered={covered}
             uploading={commit.locked}
             changesButton={changesButton}
@@ -303,11 +323,13 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             onClose={closeList}
           >
             {loading}
-            {failure && (
+            {failure ? (
               <Notice
                 text={failure.text}
                 onRetry={failure.retryPath === undefined ? undefined : () => void openFile(failure.retryPath!)}
               />
+            ) : (
+              draftsError !== null && <Notice text={errorText(draftsError)} onRetry={refreshDrafts} />
             )}
           </FileList>
         )}
