@@ -26,6 +26,7 @@ import {
   settle,
   tap,
   TOKEN,
+  tokenField,
   type,
   unsynced,
   usedPhone,
@@ -332,5 +333,71 @@ describe('편집 중 토큰 만료', () => {
     gh.failWith(null)
     await connect('github_pat_new')
     expect(await editorWith('class A {}\n')).toBe(view)
+  })
+})
+
+describe('저장 공간 유지', () => {
+  /** 홈 화면에 설치한 앱인지를 이 방법으로 알리는 브라우저 */
+  function openedAs(how: '설치한 앱' | '아이폰에 설치한 앱' | '브라우저의 탭') {
+    vi.stubGlobal('matchMedia', (query: string) =>
+      Object.assign(new EventTarget(), { matches: how === '설치한 앱' && query === '(display-mode: standalone)' }),
+    )
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: how === '아이폰에 설치한 앱' })
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+      Reflect.deleteProperty(navigator, 'standalone')
+    })
+  }
+
+  /** 이미 유지하기로 했는지를 이렇게 답하는 브라우저 */
+  function storage(persisted: () => Promise<unknown>) {
+    const persist = vi.fn(async () => true)
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { persisted, persist } })
+    return persist
+  }
+
+  test.each([
+    ['설치한 앱', false, 1],
+    ['아이폰에 설치한 앱', false, 1],
+    ['설치한 앱', true, 0],
+    ['브라우저의 탭', false, 0],
+  ] as const)('연결된 앱을 켤 때 %s이고 유지하는 중이 %s면 %i번 부탁한다', async (how, persisted, times) => {
+    openedAs(how)
+    const persist = storage(async () => persisted)
+    await usedPhone()
+    openApp()
+    await openFile(A, 'class A {}\n')
+    expect(persist).toHaveBeenCalledTimes(times)
+  })
+
+  test('설치한 앱도 연결하기 전에는 부탁하지 않고, 연결되면 한 번 부탁한다', async () => {
+    openedAs('설치한 앱')
+    const persist = storage(async () => false)
+    openApp()
+    await tokenField()
+    expect(persist).not.toHaveBeenCalled()
+    await connect()
+    await tap('me/solo')
+    await openFile('README.md', '# solo\n')
+    expect(persist).toHaveBeenCalledTimes(1)
+  })
+
+  const refuse = () => Promise.reject(new Error('거절'))
+  const neverAnswer = () => new Promise(() => {})
+  test.each([
+    undefined,
+    {},
+    { persisted: refuse },
+    { persisted: neverAnswer },
+    { persisted: async () => false },
+    { persisted: async () => false, persist: refuse },
+    { persisted: async () => false, persist: neverAnswer },
+  ])('물을 수 없거나 답이 없는 브라우저에서도 설치한 앱이 열린다 (%#)', async (value) => {
+    openedAs('설치한 앱')
+    if (value) Object.defineProperty(navigator, 'storage', { configurable: true, value })
+    await usedPhone()
+    openApp()
+    await openFile(A, 'class A {}\n')
+    expect(alerts()).toEqual([])
   })
 })

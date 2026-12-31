@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import { AuthError, type GitHub, type Repo } from '../github/client'
 import { setToken } from '../store/db'
+import { keepStorage } from '../store/keepStorage'
 import { errorText, Notice } from './Notice'
 import { useBackToClose } from './useBackToClose'
 import { useLatestJob } from './useLatestJob'
@@ -41,8 +42,7 @@ export function Connect({ makeGitHub, expired, onConnected, onClose }: ConnectPr
       if (isStale()) return
       // 폰에 저장하지 못해도 맞는 토큰이니 이번에는 그대로 쓴다. 다음에 열 때 다시 묻는다
       await setToken(token).catch(() => {})
-      // 쓰던 코드를 브라우저가 지우지 않게 부탁한다. 사용자에게 묻는 브라우저도 있어 답은 기다리지 않는다
-      void navigator.storage?.persist?.().catch(() => {})
+      keepStorage()
       if (!isStale()) onConnected(gh, repos)
     } catch (e) {
       if (isStale()) return

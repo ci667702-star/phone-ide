@@ -8,6 +8,7 @@ import { useAppHeight } from './screens/useAppHeight'
 import { useLatestJob } from './screens/useLatestJob'
 import { Workspace } from './screens/Workspace'
 import { clearToken, getLastWorkspace, getToken, type SavedWorkspace } from './store/db'
+import { keepInstalledStorage } from './store/keepStorage'
 import { createDraftSession, type DraftSession } from './store/session'
 import { lastOpenFile, openWorkspace } from './store/workspace'
 
@@ -63,6 +64,7 @@ function Screens({ makeGitHub }: { makeGitHub: (token: string) => GitHub }) {
         const token = await getToken()
         if (token === null) return setAsking('first')
         connected = makeGitHub(token)
+        if (!isStale()) void keepInstalledStorage()
       }
       setGh(connected)
       const last = await openLast(connected)
