@@ -103,7 +103,11 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
           return []
         }
         const { moved, outdated } = await settleCommit(committed, next, foundLater)
-        if (!moved) return outdated
+        if (!moved) {
+          // 방금 지운 초안을 먼저 읽어 둔 쪽이 그대로 열지 못하게 한다
+          current = { ...current }
+          return outdated
+        }
         current = next
         for (const { path, text } of committed) {
           const file = files.get(path)

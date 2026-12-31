@@ -289,8 +289,10 @@ describe('보낸 커밋', () => {
     const s = start()
     await s.save('A.java', 'b')
     expect(await s.settle([d], next, true)).toEqual(['A.java'])
-    expect(s.workspace()).toBe(main)
+    expect(s.workspace()).toEqual(main)
     expect(await listDrafts('me/app', 'main')).toEqual([])
+    // 정리하기 전에 읽어 둔 초안은 이 브랜치에 없는 내용이다
+    expect(s.open(file, main)).toBe(false)
 
     await s.save('A.java', 'b와 더 친 글')
     expect(await listDrafts('me/app', 'main')).toEqual([{ ...d, text: 'b와 더 친 글' }])
