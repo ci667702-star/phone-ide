@@ -122,6 +122,25 @@ describe('변경 화면 열기', () => {
     await waitFor(() => expect(changedNames()).toEqual(['A.java']))
   })
 
+  test('목록에 남은 읽지 못했다는 알림은, 변경 화면을 열면서 다시 읽으면 사라진다', async () => {
+    await openApp({ open: A, drafts: [editedA] })
+    const view = await editorWith(editedA.text)
+    await findButton('변경 1')
+    const broken = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(() => {
+      throw new DOMException('실패', 'UnknownError')
+    })
+    type(view, '// 하나 더')
+    leavePage()
+    await tap('파일 목록')
+    await screen.findByText('문제가 생겼어요')
+
+    broken.mockRestore()
+    await openChanges()
+    await closeChanges()
+    expect(listIsOpen()).toBe(true)
+    expect(alerts()).toEqual([])
+  })
+
   test('변경 화면을 열면 여는 중이던 파일은 열지 않는다', async () => {
     await openApp({ open: A, drafts: [editedA] })
     const view = await editorWith(editedA.text)

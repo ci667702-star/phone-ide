@@ -238,9 +238,8 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     if (isStale()) return
     if (!saved) return setListOpen(false)
     try {
-      const drafts = await session.drafts()
+      await readDrafts()
       if (isStale()) return
-      setDrafts(drafts)
       commit.suggestName()
       setChangesOpen(true)
       // 첫 파일을 여는 중이었으면 닫았을 때 보여줄 것이 목록뿐이다
