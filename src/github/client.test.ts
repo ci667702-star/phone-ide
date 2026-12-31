@@ -133,6 +133,22 @@ test('403은 status 403인 ApiError이고 메시지는 깃허브 것 그대로',
   expect(e.message).toBe('Reference already exists')
 })
 
+test.each(['POST', 'PATCH'])('%s의 422는 상태와 깃허브의 문구를 담은 ApiError', async (method) => {
+  const { fn } = fakeFetch(json({ message: 'Update is not a fast forward' }, 422))
+  const e = await caught(createGitHub('t', fn).request(method, '/repos/me/a/git/refs/heads/main', { sha: 's' }))
+  expect(e).toBeInstanceOf(ApiError)
+  expect((e as ApiError).status).toBe(422)
+  expect(e.message).toBe('Update is not a fast forward')
+})
+
+test('2xx인데 JSON이 아니면 ApiError', async () => {
+  const { fn } = fakeFetch(new Response('<html>로그인하세요</html>', { status: 200 }))
+  const e = await caught(createGitHub('t', fn).listRepos())
+  expect(e).toBeInstanceOf(ApiError)
+  expect((e as ApiError).status).toBe(200)
+  expect(e.message).toBe('깃허브 요청 실패 (200)')
+})
+
 test('JSON이 아닌 오류 본문도 status가 있는 ApiError', async () => {
   const { fn } = fakeFetch(new Response('<html>Bad Gateway</html>', { status: 502 }))
   const e = await caught(createGitHub('t', fn).listRepos())

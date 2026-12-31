@@ -12,7 +12,6 @@ type LockRequest = {
   resolve: (value: unknown) => void
   reject: (error: unknown) => void
   signal?: AbortSignal
-  called?: boolean
 }
 
 /** jsdom에는 navigator.locks가 없다. 앱이 쓰는 잠금 하나만 흉내 낸다 */
@@ -35,8 +34,8 @@ class FakeLocks {
       } else {
         this.queue.push(request)
         const giveUp = () => {
-          if (request.called) return
-          request.callback = () => {}
+          // 진짜 브라우저처럼, 이미 준 잠금은 abort로 거두지 않는다
+          if (!this.queue.includes(request)) return
           this.queue = this.queue.filter((r) => r !== request)
           reject(signal!.reason)
         }
@@ -51,7 +50,6 @@ class FakeLocks {
     if (this.holder || this.queue.length === 0) return
     const request = (this.holder = this.queue.shift()!)
     setTimeout(async () => {
-      request.called = true
       request.resolve(await request.callback())
       if (this.holder !== request) return
       this.holder = null
