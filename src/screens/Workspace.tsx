@@ -1,5 +1,5 @@
 import type { EditorView } from '@codemirror/view'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createAutosave } from '../editor/autosave'
 import { Editor } from '../editor/Editor'
@@ -70,6 +70,13 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   const [saveFailed, setSaveFailed] = useState(false)
   const [changesOpen, setChangesOpen] = useState(false)
   const closeChanges = useBackToClose(changesOpen, () => setChangesOpen(false))
+  // 변경 화면이 닫힌 뒤에 되돌리지 못한 파일. 화면이 열려 있으면 거기서 알린다
+  const [undoFailed, setUndoFailed] = useState<string | null>(null)
+  // 되돌리기가 끝났을 때의 것을 봐야 한다
+  const changesShown = useRef(changesOpen)
+  useLayoutEffect(() => {
+    changesShown.current = changesOpen
+  }, [changesOpen])
   const commit = useCommit({ gh, session, flush, onCommitted: refreshDrafts, onAuthError })
 
   useEffect(() => {
@@ -241,6 +248,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       await readDrafts()
       if (isStale()) return
       commit.suggestName()
+      setUndoFailed(null)
       setChangesOpen(true)
       // 첫 파일을 여는 중이었으면 닫았을 때 보여줄 것이 목록뿐이다
       if (!file) setListOpen(true)
@@ -274,6 +282,17 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     await refreshDrafts()
   }
 
+  async function undoFile(path: string) {
+    try {
+      await commit.undo(() => undo(path))
+      setUndoFailed(null)
+    } catch (e) {
+      // 변경 화면이 닫혔으면 알릴 곳이 여기뿐이다. 되돌리는 동안에는 다시 열 수 없다
+      if (!changesShown.current) setUndoFailed(path)
+      throw e
+    }
+  }
+
   // 되돌리는 동안 버린 글을 다시 열거나 이어 쓰면, 그 글이 되살아나거나 새로 친 글자까지 버려진다
   const covered = changesOpen || commit.busy === 'undo'
   const changesButton = <ChangesButton count={drafts.length} commit={commit} onClick={() => void openChanges()} />
@@ -283,6 +302,13 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     <>
       {/* 목록이나 연결 화면에 가려지면 안 되므로 바깥에 둔다 */}
       {saveFailed && <Notice text="폰에 저장하지 못했어요. 이 화면을 닫지 마세요" onRetry={() => void flush()} />}
+      {undoFailed !== null && !hidden && (
+        <Notice
+          text={`${fileName(undoFailed)}를 되돌리지 못했어요. 고친 내용은 그대로 있어요`}
+          // 다른 일을 하는 동안에는 되돌리기가 시작되지 않는다
+          onRetry={commit.locked ? undefined : () => void undoFile(undoFailed).catch(() => {})}
+        />
+      )}
       <main className="workspace" hidden={hidden}>
         <div className="open-file" inert={listOpen || covered}>
           <header className="topbar">
@@ -337,7 +363,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             branch={session.workspace().branch}
             drafts={drafts}
             commit={commit}
-            onUndo={(path) => commit.undo(() => undo(path))}
+            onUndo={undoFile}
             onClose={closeChanges}
           />
         )}
