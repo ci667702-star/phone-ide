@@ -1,5 +1,6 @@
 import { forceCloseDatabase } from 'fake-indexeddb'
 import {
+  branchesWithDrafts,
   clearToken,
   deleteDraft,
   getLastWorkspace,
@@ -69,6 +70,20 @@ test('이름이 앞부분만 같은 레포나 브랜치의 초안은 섞이지 �
   for (const draft of all) expect(await listDrafts(draft.repo, draft.branch)).toEqual([draft])
   expect(await listDrafts('me/ap', 'main')).toEqual([])
   expect(await listDrafts('me/app', 'mai')).toEqual([])
+})
+
+test('초안이 있는 이 레포의 브랜치만, 한 번씩 알려준다', async () => {
+  const all = [
+    d,
+    { ...d, path: 'B.java' },
+    { ...d, branch: '기능/할인' },
+    { ...d, branch: '되돌림', text: 'a' },
+    { ...d, repo: 'me/ap', branch: 'x' },
+    { ...d, repo: 'me/app2', branch: 'y' },
+  ]
+  for (const draft of all) await putDraft(draft)
+  expect(await branchesWithDrafts('me/app')).toEqual(['main', '기능/할인'])
+  expect(await branchesWithDrafts('me/ap2')).toEqual([])
 })
 
 test('커밋한 초안은 지워진다', async () => {

@@ -62,7 +62,7 @@ function connect() {
 }
 
 /** 읽을 때 쓴다. 이 연결로는 쓸 수 없다 */
-const open = (): Promise<Pick<IDBPDatabase<Schema>, 'get' | 'getAll'>> => connect()
+const open = (): Promise<Pick<IDBPDatabase<Schema>, 'get' | 'getAll' | 'getAllKeys'>> => connect()
 
 /** 쓰는 트랜잭션을 연다 */
 async function openToWrite<Stores extends StoreNames<Schema>[]>(...stores: Stores) {
@@ -122,6 +122,13 @@ export async function putDraft(d: Draft): Promise<void> {
 
 export async function listDrafts(repo: string, branch: string): Promise<Draft[]> {
   return (await open()).getAll('drafts', draftsOf(repo, branch))
+}
+
+/** 커밋 안 한 변경이 이 폰에 남아 있는 브랜치 */
+export async function branchesWithDrafts(repo: string): Promise<string[]> {
+  // draftsOf와 같은 방법으로 [repo, 아무 브랜치, 아무 경로]만 담는다
+  const keys = await (await open()).getAllKeys('drafts', IDBKeyRange.bound([repo], [repo, []]))
+  return [...new Set(keys.map(([, branch]) => branch))]
 }
 
 export async function settleCommit(committed: Draft[], next: SavedWorkspace): Promise<void> {

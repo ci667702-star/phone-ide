@@ -2,7 +2,7 @@ import { undo } from '@codemirror/commands'
 import { screen, waitFor } from '@testing-library/react'
 import { createFakeGitHub, type FakeGitHub } from '../../dev/fakeGitHub'
 import { ApiError, AuthError, NetworkError, type GitHub } from '../github/client'
-import { getLastWorkspace, getToken, getWorkspace, setToken } from '../store/db'
+import { getLastWorkspace, getToken, getWorkspace, putDraft, setToken } from '../store/db'
 import {
   A,
   alerts,
@@ -112,6 +112,38 @@ describe('레포 고르기', () => {
     await search()
     expect(document.body.textContent).toContain('me/solo')
     expect(rows()).toEqual(['README.md'])
+  })
+
+  /** 이 브랜치에 커밋 안 한 글을 남긴다 */
+  const leaveText = (repo: string, branch: string) =>
+    putDraft({ repo, branch, path: A, mode: '100644', baseText: 'class A {}\n', text: `// ${branch}에 남은 글\n` })
+
+  test('커밋 안 한 글이 남은 브랜치에는 고친 파일처럼 ●가 붙는다. 깃허브에서 지워졌어도 나오고, 묻지 않고 열린다', async () => {
+    for (const branch of ['dev', 'phone/x']) {
+      await usedPhone({ branch })
+      await leaveText('me/apco', branch)
+    }
+    await usedPhone()
+    gh.moveBranch('me/apco', 'phone/x', null)
+    openApp()
+    await tap('레포 바꾸기')
+    await tap('me/apco')
+    await screen.findByRole('button', { name: 'main' })
+    expect(rows()).toEqual(['main', '●dev', '●phone/x'])
+    expect(await unsynced()).toHaveLength(2)
+
+    gh.failWith(new NetworkError())
+    await tap(/phone\/x$/)
+    await openFile(A, '// phone/x에 남은 글\n')
+    expect(alerts()).toEqual([])
+  })
+
+  test('깃허브에 브랜치가 하나뿐이어도, 다른 브랜치에 남은 글이 있으면 고르게 한다', async () => {
+    await leaveText('me/solo', 'old')
+    await picker()
+    await tap('me/solo')
+    await screen.findByRole('button', { name: 'main' })
+    expect(rows()).toEqual(['main', '●old'])
   })
 
   test('빈 레포', async () => {
@@ -329,7 +361,7 @@ describe('레포를 바꾸지 않고 돌아가기', () => {
 
   test.each([
     ['다른 레포를', ['me/solo'], ['README.md']],
-    ['쓰던 브랜치를 다시', ['me/apco', 'main'], ['●A.java…/example/apco', 'build.gradle', 'gradlew', 'B.java…/example/apco']],
+    ['쓰던 브랜치를 다시', ['me/apco', /main$/], ['●A.java…/example/apco', 'build.gradle', 'gradlew', 'B.java…/example/apco']],
   ])('%s 고르면 새로 연다. 열려 있던 파일은 따라오지 않는다', async (_, choices, shown) => {
     await usedPhone()
     await comeFromAnotherPage()

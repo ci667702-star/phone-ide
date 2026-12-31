@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { AuthError, type GitHub, type Repo } from '../github/client'
-import type { SavedWorkspace } from '../store/db'
+import { branchesWithDrafts, type SavedWorkspace } from '../store/db'
 import { openWorkspace } from '../store/workspace'
+import { Unsynced } from './FileList'
 import { errorText, Notice } from './Notice'
 import { useBackToClose } from './useBackToClose'
 import { useLatestJob } from './useLatestJob'
@@ -25,7 +26,8 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
   const leaving = useRef(false)
   const [repos, setRepos] = useState(received)
   const [query, setQuery] = useState('')
-  const [picked, setPicked] = useState<{ repo: Repo; branches: string[] } | null>(null)
+  // unsynced는 커밋 안 한 글이 폰에 남은 브랜치다
+  const [picked, setPicked] = useState<{ repo: Repo; branches: string[]; unsynced: string[] } | null>(null)
   // 답을 기다리는 중. row는 누른 레포나 브랜치다
   const [busy, setBusy] = useState<{ row?: string } | null>(null)
   const [failure, setFailure] = useState<{ text: string; retry?: () => void } | null>(null)
@@ -61,12 +63,15 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
 
   const pickRepo = (repo: Repo) =>
     attempt(async (isStale) => {
-      const branches = await gh.listBranches(repo.fullName)
+      const onGitHub = await gh.listBranches(repo.fullName)
+      const unsynced = await branchesWithDrafts(repo.fullName)
       if (isStale()) return
+      // 깃허브에서 지워진 브랜치라도 글이 남아 있으면 들어갈 길이 있어야 한다
+      const branches = [...new Set([...onGitHub, ...unsynced])]
       if (branches.length === 0) return setFailure({ text: '아직 커밋이 없는 레포예요' })
       if (branches.length === 1) return open(repo, branches[0], isStale)
       const isDefault = (branch: string) => Number(branch === repo.defaultBranch)
-      setPicked({ repo, branches: [...branches].sort((a, b) => isDefault(b) - isDefault(a)) })
+      setPicked({ repo, branches: branches.sort((a, b) => isDefault(b) - isDefault(a)), unsynced })
     }, repo.fullName)
 
   const logout = () =>
@@ -132,6 +137,7 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
                 aria-busy={busy?.row === branch || undefined}
                 onClick={() => void attempt((isStale) => open(picked.repo, branch, isStale), branch)}
               >
+                {picked.unsynced.includes(branch) && <Unsynced />}
                 {branch}
               </button>
             </li>

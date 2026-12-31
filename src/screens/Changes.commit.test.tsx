@@ -33,6 +33,7 @@ import {
   openApp,
   openChanges,
   readyToCommit,
+  REJECTED,
   request,
   sent,
   settle,
@@ -428,5 +429,36 @@ describe('커밋', () => {
     await screen.findByText('고친 파일이 없어요')
     expect(await onGitHub('기능/할인-계산', A)).toEqual(text(`${editedA.text}// 하나 더`))
     expect(await gh.listBranches('me/apco')).toEqual(['main', 'phone/x', 'dev', '기능/할인-계산'])
+  })
+
+  test('쓰다 만 브랜치가 깃허브에서 지워졌어도, 남은 글을 찾아 새 브랜치에 커밋한다', async () => {
+    await openApp({ branch: 'phone/x', open: A })
+    type(await editorWith('class A {}\n'), '// 쓰다 만 글\n')
+    await tap('파일 목록')
+    await tap('레포 바꾸기')
+    await tap('me/apco')
+    await tap('main')
+    await findButton('레포 바꾸기')
+    expect(button(/^변경/)).toBeNull()
+
+    // 그사이 PR이 합쳐지고 브랜치가 지워졌다
+    gh.moveBranch('me/apco', 'phone/x', null)
+    await tap('레포 바꾸기')
+    await tap('me/apco')
+    const loadTree = vi.spyOn(gh, 'loadTree')
+    await tap(/phone\/x$/)
+    await openChanges('변경 1')
+    expect(loadTree).not.toHaveBeenCalled()
+    expect(diffOf('A.java')).toEqual(['1 class A {}', '2+// 쓰다 만 글'])
+
+    // 지금 브랜치는 없으니 거절당하고, 새 브랜치에 올린다
+    await fill(message(), '고침')
+    await user.click(commitButton())
+    await screen.findByText(REJECTED)
+    const branch = newBranch().value
+    await user.click(commitButton())
+    await committedTo(branch)
+    expect(await onGitHub(branch, A)).toEqual(text('class A {}\n// 쓰다 만 글\n'))
+    expect(await listDrafts('me/apco', 'phone/x')).toEqual([])
   })
 })

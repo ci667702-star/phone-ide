@@ -493,7 +493,8 @@ main {
 }
 
 /* 이름의 왼쪽 끝이 한 줄로 서고, 폴더와 ●가 붙은 이름은 안쪽에서 시작한다 */
-.file-row {
+.file-row,
+.branches button:has(.unsynced) {
   display: grid;
   grid-template-columns: 18px 1fr;
   align-content: center;
