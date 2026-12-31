@@ -73,8 +73,9 @@ button {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* 비치는 색이라, 목록 위쪽 줄에서 버튼과 겹친 긴 제목도 그대로 읽힌다 */
 button:where(:enabled):active {
-  background: var(--line);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
 }
 
 button:disabled {
@@ -179,46 +180,65 @@ main {
   padding-top: 0;
 }
 
-/* 위쪽 줄. 왼쪽 버튼, 제목, 오른쪽 버튼. 양옆 4px에 글자 버튼의 안쪽 12px를 더하면 여백 16px이다 */
-.topbar,
-.file-list > header,
-.repo-picker > header {
+/* 위쪽 줄. 양옆 4px에 글자 버튼의 안쪽 12px를 더하면 여백 16px이다 */
+.topbar {
   flex: none;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   min-height: 52px;
   padding: 4px;
 }
 
-:is(.topbar, .file-list > header, .repo-picker > header) > button {
+.topbar > button {
   flex: none;
+}
+
+/* 제목이 한 줄을 다 쓰고, 오른쪽 버튼은 그 아랫줄에 놓인다. 아랫줄이 없으면 제목 옆이다 */
+.file-list > header,
+.repo-picker > header {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-content: start;
+  min-height: 52px;
+  padding: 4px 4px 0;
+}
+
+.file-list-title,
+.repo-picker-title {
+  display: contents;
+}
+
+:is(.file-list-title, .repo-picker-title) > :is(h1, h2) {
+  grid-area: 1 / 2 / 2 / -1;
+  padding: 7px 12px 0 0;
+}
+
+:is(.file-list-title, .repo-picker-title) > p {
+  grid-area: 2 / 2;
+  padding-bottom: 12px;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+:is(.file-list-title, .repo-picker-title):first-child > * {
+  padding-left: 12px;
+}
+
+:is(.file-list, .repo-picker) > header > button {
+  grid-area: 1 / 3 / span 2;
+  align-self: end;
+}
+
+:is(.file-list, .repo-picker) > header > button:first-child {
+  grid-column: 1;
+  align-self: start;
 }
 
 /* ☰와 ✕ */
 :is(.topbar, .file-list > header, .repo-picker > header) > button:first-child {
   color: var(--ink);
   font-size: 20px;
-}
-
-.topbar h1,
-.file-list-title,
-.repo-picker-title {
-  padding: 7px 0;
-}
-
-.file-list-title,
-.repo-picker-title {
-  flex: 1;
-  min-width: 0;
-}
-
-:is(.file-list-title, .repo-picker-title):first-child {
-  padding-left: 12px;
-}
-
-:is(.file-list-title, .repo-picker-title) p {
-  color: var(--soft);
-  font-size: 13px;
 }
 
 /* 연결 */
@@ -397,7 +417,6 @@ main {
 
 .topbar .unsynced {
   flex: none;
-  align-self: center;
   margin: 0 8px;
 }
 
