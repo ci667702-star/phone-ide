@@ -186,13 +186,19 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     }
     for (const sent of unanswered.current) {
       const { repo, branch, tree } = sent.next
-      if (await isOnBranch(gh, repo, branch, tree.headSha)) return { ...sent, foundLater: true }
+      if (!(await isOnBranch(gh, repo, branch, tree.headSha))) continue
+      if (sent !== unanswered.current[0]) {
+        // 나중에 보낸 것은 올라가지 않았다. 정리하지 못한 채 꺼져도 다음에 이것을 찾게 한다
+        unanswered.current = [sent]
+        await keepRecord()
+      }
+      return { ...sent, foundLater: true }
     }
     return null
   }
 
   /** 답을 받지 못한 커밋부터 찾아 정리한다. 찾았거나 확인하지 못해서 새로 보내면 안 되면 true */
-  async function resolveEarlier(): Promise<boolean> {
+  async function resolveUnanswered(): Promise<boolean> {
     try {
       const found = await findLanded()
       if (!found) return false
@@ -216,7 +222,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
 
   async function send() {
     forgetResults()
-    if (await resolveEarlier()) return
+    if (await resolveUnanswered()) return
     const isNew = target === 'new'
     const name = newBranch.trim()
     if (isNew && !isBranchName(name)) return finish({ kind: 'bad-name', text: '쓸 수 없는 브랜치 이름이에요' })
@@ -247,12 +253,12 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       const to: Target = isNew ? { kind: 'new', branch } : { kind: 'current' }
       next = await commitDrafts(uploader, workspace, drafts, text, to, beforeRef)
     } catch (e) {
+      // 답이 끊기면 브라우저가 스스로 다시 보내기도 한다. 그러면 이 커밋이나 앞선 커밋이 이미 올라가 있어서 거절당한다
+      if ((e instanceof BranchExistsError || e instanceof ConflictError) && (await resolveUnanswered())) return
       if (isRefused(e) && unanswered.current !== earlier) {
         unanswered.current = earlier
         await keepRecord()
       }
-      // 앞선 커밋이 그새 올라가서 거절당했을 수 있다
-      if ((e instanceof BranchExistsError || e instanceof ConflictError) && (await resolveEarlier())) return
       return explain(e, isNew)
     }
     await settle({ drafts, next, message: text, isNew, foundLater: false })

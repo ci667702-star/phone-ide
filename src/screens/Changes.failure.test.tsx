@@ -55,6 +55,8 @@ import {
 } from './test-changes'
 import { isBranchName } from './useCommit'
 
+const UNSETTLED = '커밋은 올라갔는데 폰에 저장하지 못했어요. 이 화면을 닫지 마세요'
+
 describe('커밋', () => {
   describe('거절당하면', () => {
     test.each([
@@ -219,7 +221,7 @@ describe('커밋', () => {
         return put.apply(this, args)
       })
       await user.click(commitButton())
-      await screen.findByText('커밋은 올라갔는데 폰에 저장하지 못했어요. 이 화면을 닫지 마세요')
+      await screen.findByText(UNSETTLED)
       // 무엇을 고쳐도 이미 올라간 커밋은 바뀌지 않는다
       expect(message().disabled).toBe(true)
       expect(commitButton().disabled).toBe(true)
@@ -432,6 +434,38 @@ describe('답을 받지 못한 커밋', () => {
     expect(await drafts('main')).toEqual([])
   })
 
+  test.each(['feat/a', 'main'])('답이 끊겨 브라우저가 스스로 다시 보냈으면, %s에 먼저 올라간 것이 내 커밋이다', async (branch) => {
+    await readyFor(branch)
+    intercept(lastStep(branch), async (send) => {
+      await send()
+      return send()
+    })
+    await user.click(commitButton())
+    await committedTo(branch)
+    expect(alerts()).toEqual([])
+    expect(sent('POST git/commits')).toHaveLength(1)
+    await expectOneCommit(branch)
+    expect(await drafts('main')).toEqual([])
+    expect(await record()).toBeNull()
+  })
+
+  test('이미 있는 브랜치라는데 내 커밋인지 확인하지 못했으면, 기록을 남기고 다음에 확인한다', async () => {
+    await readyFor('feat/a')
+    intercept('POST git/refs', async (send) => {
+      await send()
+      gh.failWith(new NetworkError())
+      throw new ApiError(422, 'Reference already exists')
+    })
+    await user.click(commitButton())
+    await screen.findByText(UNCONFIRMED)
+    expect(await record()).not.toBeNull()
+    gh.failWith(null)
+    await tap('다시 시도')
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(1)
+    await expectOneCommit('feat/a')
+  })
+
   test('새로 보낸 것도 답을 받지 못했으면, 다음에는 둘 다 찾아본다', async () => {
     const arrive = await loseRequest()
     intercept('POST git/refs', () => Promise.reject(new NetworkError()))
@@ -440,6 +474,41 @@ describe('답을 받지 못한 커밋', () => {
     await screen.findByText(UNCONFIRMED)
     await arrive()
     await tap('다시 시도')
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(2)
+    await expectOneCommit('feat/a')
+  })
+
+  test.each<[string, (arrive: () => Promise<unknown>) => Promise<unknown>]>([
+    [
+      '새로 보낸 것을 거절당했으면',
+      async (arrive) => {
+        intercept('POST git/refs', async (send) => {
+          await arrive()
+          return send()
+        })
+        await tap('다시 시도')
+      },
+    ],
+    [
+      '새로 보낸 것도 답을 받지 못했으면',
+      async (arrive) => {
+        intercept('POST git/refs', () => Promise.reject(new NetworkError()))
+        await tap('다시 시도')
+        await waitFor(() => expect(sent('POST git/refs')).toHaveLength(2))
+        await screen.findByText(UNCONFIRMED)
+        await arrive()
+        await tap('다시 시도')
+      },
+    ],
+  ])('올라간 것이 앞선 커밋이면, 정리하지 못한 채 꺼져도 다음에 그것을 찾는다: %s', async (_, commitAgain) => {
+    const arrive = await loseRequest()
+    const broken = breakStorage('workspaces')
+    await commitAgain(arrive)
+    await screen.findByText(UNSETTLED)
+    broken.mockRestore()
+    restartApp()
+    await openChanges('커밋 결과')
     await committedTo('feat/a')
     expect(sent('POST git/commits')).toHaveLength(2)
     await expectOneCommit('feat/a')
@@ -671,7 +740,7 @@ describe('답을 받지 못한 커밋', () => {
     const broken = breakStorage('workspaces')
     release()
     await openChanges('커밋 결과')
-    await screen.findByText('커밋은 올라갔는데 폰에 저장하지 못했어요. 이 화면을 닫지 마세요')
+    await screen.findByText(UNSETTLED)
     broken.mockRestore()
     await tap('다시 시도')
     await committedTo('feat/a')
