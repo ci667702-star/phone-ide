@@ -107,6 +107,15 @@ const leavePage = () => window.dispatchEvent(new Event('pagehide'))
 /** 앱이 하던 일을 마칠 틈을 준다 */
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
 
+/** 폰에서 초안을 읽는 바로 그때 act를 부른다 */
+function whileReading(act: () => void) {
+  const { getAll } = IDBObjectStore.prototype
+  vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementationOnce(function (this: IDBObjectStore, query) {
+    act()
+    return getAll.call(this, query)
+  })
+}
+
 const changesScreen = () => screen.queryByRole('region', { name: /^변경/ })
 const changes = () => within(changesScreen()!)
 
@@ -286,6 +295,17 @@ describe('변경 화면 열기', () => {
   })
 })
 
+test('변경 화면이 뜨기 전에 다른 것을 누르면 나중에 누른 쪽만 열린다', async () => {
+  await openApp({ open: A, drafts: [editedA] })
+  await editorWith(editedA.text)
+  await findButton('변경 1')
+  whileReading(() => button('파일 목록')!.click())
+  await tap('변경 1')
+  await settle()
+  expect(listIsOpen()).toBe(true)
+  expect(changesScreen()).toBeNull()
+})
+
 test('첫 파일을 여는 중에 변경 화면을 열었다 닫으면, 빈 화면이 아니라 목록이 보인다', async () => {
   vi.spyOn(gh, 'readFile').mockReturnValue(new Promise(() => {}))
   await openApp({ open: A, drafts: [editedB] })
@@ -440,6 +460,11 @@ describe('되돌리기', () => {
     expect(await listDrafts('me/apco', 'main')).toEqual([
       { repo: 'me/apco', branch: 'main', path: 'a.bat', mode: '100644', baseText, text: 'a\r\nb\r\nc\r\n' },
     ])
+
+    // 같은 파일을 또 되돌려도 편집기가 따라온다
+    await openChanges('변경 1')
+    await discard('a.bat')
+    expect(await editorWith(baseText)).not.toBe(view)
   })
 
   test('지우는 바로 그 사이에 온 저장도 버린 글을 되살리지 않는다', async () => {
@@ -523,12 +548,10 @@ describe('되돌리기', () => {
     await editorWith(editedA.text)
     await tap('파일 목록')
     await openChanges('변경 2')
-    const { getAll } = IDBObjectStore.prototype
-    vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementationOnce(function (this: IDBObjectStore, query) {
-      // 되돌리려고 초안을 읽는 동안 화면을 닫고 목록에서 B를 눌렀다
+    // 되돌리려고 초안을 읽는 동안 화면을 닫고 목록에서 B를 눌렀다
+    whileReading(() => {
       changes().getByRole('button', { name: '닫기' }).click()
       within(screen.getByRole('region', { name: '파일 목록' })).getByRole('button', { name: /B\.java/ }).click()
-      return getAll.call(this, query)
     })
     await discard('A.java')
     const view = await editorWith(editedB.text)
@@ -700,6 +723,17 @@ describe('커밋', () => {
     await screen.findByText('고친 파일이 없어요')
     expect(alerts()).toEqual([])
     expect(sent('POST git/commits')).toHaveLength(1)
+  })
+
+  test('보내기 직전에 원래 내용으로 돌아왔으면 빈 커밋을 보내지 않는다', async () => {
+    const view = await readyToCommit()
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'class A {}\n' } })
+    await user.click(commitButton())
+    await screen.findByText('고친 파일이 없어요')
+    await settle()
+    expect(request).not.toHaveBeenCalled()
+    expect(alerts()).toEqual([])
+    expect(message().value).toBe('고침')
   })
 
   test('두 번 눌러도 커밋은 하나다', async () => {
@@ -934,6 +968,8 @@ describe('커밋', () => {
       await user.click(commitButton())
       await committedTo('phone/new')
       expect(await gh.listBranches('me/apco')).toContain('phone/new')
+      // 이름을 적느라 고른 새 브랜치는 이 커밋으로 끝났다. 이어서 고친 것은 같은 브랜치에 올린다
+      expect(toCurrent().checked).toBe(true)
     })
 
     test('깃이 거절하는 이름이면 칸 아래에 알리고 보내지 않는다. 고치면 알림이 사라진다', async () => {
@@ -1014,7 +1050,7 @@ describe('커밋', () => {
       ['인터넷이 끊겼으면', new NetworkError(), UNCONFIRMED],
       ['깃허브가 탈이 났으면', new ApiError(502, 'Bad Gateway'), '깃허브 요청에 실패했어요 (502)'],
     ])('올라간 뒤에 %s 다시 시도해도 두 번 올리지 않고, 이미 올라갔을 수 있다고 알린다', async (_, error, first) => {
-      await readyToCommit()
+      const view = await readyToCommit()
       await fill(newBranch(), 'feat/a')
       loseAnswer('POST git/refs', error)
       await user.click(commitButton())
@@ -1035,6 +1071,16 @@ describe('커밋', () => {
       await fill(newBranch(), 'feat/b')
       await user.click(commitButton())
       await committedTo('feat/b')
+
+      // 그다음 커밋에는 상관없는 일이다
+      await closeChanges()
+      type(view, '// 하나 더')
+      leavePage()
+      await openChanges('변경 1')
+      await fill(message(), '하나 더')
+      await fill(newBranch(), 'feat/a')
+      await user.click(commitButton())
+      await screen.findByText(NAME_TAKEN)
     })
 
     test('지금 브랜치에 올라간 뒤에 끊겨도 같다', async () => {
@@ -1051,14 +1097,20 @@ describe('커밋', () => {
       expect(toNew().checked).toBe(true)
     })
 
-    test('깃허브 오류는 상태 번호와 함께 알리고 다시 시도한다', async () => {
+    test('깃허브가 거절하면 상태 번호와 함께 알리고 다시 시도한다', async () => {
       await readyToCommit()
       await fill(newBranch(), 'feat/a')
       gh.failWith(new ApiError(403, '비밀'))
       await user.click(commitButton())
       await screen.findByText('깃허브 요청에 실패했어요 (403). 토큰이 이 레포를 허용하는지 확인해 주세요')
       gh.failWith(null)
+
+      // 거절당한 커밋은 올라가지 않았으므로, 그사이 생긴 같은 이름은 남의 브랜치다
+      gh.moveBranch('me/apco', 'feat/a', files)
       await tap('다시 시도')
+      await screen.findByText(NAME_TAKEN)
+      gh.moveBranch('me/apco', 'feat/a', null)
+      await user.click(commitButton())
       await committedTo('feat/a')
     })
 
