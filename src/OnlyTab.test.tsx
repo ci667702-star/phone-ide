@@ -15,6 +15,7 @@ import {
   message,
   newBranch,
   openChanges,
+  sent,
   settle,
   type,
   usedPhone,
@@ -211,19 +212,33 @@ test('잠금을 놓기 전에 쓰기를 막는다', async () => {
   expect(whenFree).toBe('막혔다')
 })
 
-test('멈춘 뒤에 올라간 커밋은 폰에 정리하지 않는다', async () => {
+/** 첫 탭에서 feat/a에 커밋하는 중에, 이 요청이 1초 넘게 걸려 둘째 탭이 넘겨받는다. 돌려받은 함수를 부르면 요청이 전해진다 */
+async function takeOverDuring(step: string) {
   await usedPhone({ open: A, drafts: [editedA] })
   const old = await openTab()
   await editorWith(editedA.text)
   await openChanges()
   await fill(message(), '고침')
   await fill(newBranch(), 'feat/a')
-  const release = hold('POST git/refs')
+  const release = hold(step)
   await user.click(commitButton())
   await openTab()
   await stopped(old)
   await editorWith(editedA.text)
+  return release
+}
 
+test('멈춘 탭은 올리던 커밋을 이어서 올리지 않는다. 넘겨받은 탭에는 아직 커밋 안 한 변경으로 보인다', async () => {
+  const release = await takeOverDuring('POST git/trees')
+  release()
+  await settle()
+  expect(sent('POST git/trees')).toHaveLength(1)
+  expect(sent('POST git/commits')).toEqual([])
+  expect(await gh.listBranches('me/apco')).not.toContain('feat/a')
+})
+
+test('멈추기 전에 보낸 마지막 요청으로 커밋이 올라가도, 폰에 정리하지 않는다', async () => {
+  const release = await takeOverDuring('POST git/refs')
   release()
   await waitFor(async () => expect(await gh.listBranches('me/apco')).toContain('feat/a'))
   await settle()

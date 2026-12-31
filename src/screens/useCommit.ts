@@ -9,7 +9,7 @@ import {
   createPullRequest,
   suggestBranch,
 } from '../github/commit'
-import { listDrafts, type Draft, type SavedWorkspace } from '../store/db'
+import { listDrafts, write, type Draft, type SavedWorkspace } from '../store/db'
 import type { DraftSession } from '../store/session'
 import { errorText } from './Notice'
 
@@ -148,9 +148,11 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     const text = message.trim()
     // 다시 시도할 때 이름이 바뀌면 같은 커밋이 두 브랜치에 올라갈 수 있다
     if (isNew) setTypedName(name)
+    // 멈춘 탭은 이어서 올리지 않는다. 올라가도 폰에 적을 수 없어, 넘겨받은 탭에서 같은 변경을 또 커밋하게 된다
+    const uploader: GitHub = { ...gh, request: (method, path, body) => write(() => gh.request(method, path, body)) }
     let next: SavedWorkspace
     try {
-      next = await commitDrafts(gh, workspace, drafts, text, isNew ? { kind: 'new', branch } : { kind: 'current' })
+      next = await commitDrafts(uploader, workspace, drafts, text, isNew ? { kind: 'new', branch } : { kind: 'current' })
     } catch (e) {
       return explain(e, branch, isNew)
     }

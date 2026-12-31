@@ -24,12 +24,12 @@ const ONLY = 'only'
 // 다른 탭에 편집을 넘겼다. 새로고침해야 풀린다
 let stopped = false
 
-/** 이제부터 이 페이지는 폰에 아무것도 쓰지 않는다. 여기에 남은 옛 글이 다른 탭에서 쓴 글을 덮으면 안 된다 */
+/** 이제부터 이 페이지는 아무것도 쓰지 않는다. 여기에 남은 옛 글이 다른 탭에서 쓴 글을 덮으면 안 된다 */
 export function stopWriting(): void {
   stopped = true
 }
 
-/** 폰에 쓰는 일은 IndexedDB든 localStorage든 모두 여기를 지난다. 쓰기 시작하는 바로 그때 불러야 한다 */
+/** 폰에 쓰는 일은 IndexedDB든 localStorage든 모두 여기를 지난다. 커밋을 올리는 요청도 그렇다. 쓰기 시작하는 바로 그때 불러야 한다 */
 export function write<T>(start: () => T): T {
   if (stopped) throw new Error('다른 탭에서 편집하고 있어 저장하지 않습니다')
   return start()
