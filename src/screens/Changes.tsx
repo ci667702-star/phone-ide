@@ -248,7 +248,8 @@ function CommitForm({ branch, hasChanges, commit }: { branch: string; hasChanges
       {!busy && outcome?.kind === 'unsettled' && (
         <Notice text="커밋은 올라갔는데 폰에 저장하지 못했어요. 이 화면을 닫지 마세요" onRetry={commit.commit} />
       )}
-      {offer && busy !== 'commit' && (
+      {/* 올라간 커밋이 정리될 때까지는 offer가 그 앞의 커밋 것이다 */}
+      {offer && busy !== 'commit' && outcome?.kind !== 'unsettled' && (
         <div className="pull-request">
           {/* 그 뒤의 커밋이 실패했으면, 어느 커밋의 PR인지 알 수 있어야 한다 */}
           {outcome?.kind !== 'committed' && <p>{`지난 커밋은 ${offer.head} 브랜치에 있어요`}</p>}

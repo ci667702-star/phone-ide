@@ -1,0 +1,58 @@
+// 화면으로는 만들 수 없는 경우만 여기서 본다. 나머지는 Changes.*.test.tsx가 화면으로 확인한다
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { createFakeGitHub } from '../../dev/fakeGitHub'
+import { createPullRequest } from '../github/commit'
+import type { SavedWorkspace } from '../store/db'
+import type { DraftSession } from '../store/session'
+import { useCommit } from './useCommit'
+
+/** 늘 A.java 하나를 고친 채로 있는 세션 */
+function sessionOn(workspace: SavedWorkspace) {
+  let current = workspace
+  return {
+    workspace: () => current,
+    async drafts() {
+      const { repo, branch } = current
+      return [{ repo, branch, path: 'A.java', mode: '100644', baseText: 'class A {}\n', text: 'class A { int a; }\n' }]
+    },
+    async settle(_committed, next) {
+      current = next
+    },
+  } as DraftSession
+}
+
+test.each(['PR 링크를', 'PR을 거절당한 것을'])(
+  '커밋하면서 만든 브랜치는, 깃허브에서 지운 같은 이름의 브랜치에서 %s 물려받지 않는다',
+  async (inherited) => {
+    const gh = createFakeGitHub({ 'me/apco': { main: { 'A.java': 'class A {}\n' } } })
+    const tree = await gh.loadTree('me/apco', 'main')
+    const session = sessionOn({ repo: 'me/apco', branch: 'main', defaultBranch: 'main', tree })
+    const flush = async () => true
+    const { result } = renderHook(() =>
+      useCommit({ gh, session, flush, onCommitted: async () => {}, onAuthError: () => {} }),
+    )
+
+    async function commitToNewBranch() {
+      act(() => {
+        result.current.setMessage('고침')
+        result.current.setNewBranch('feat/a')
+      })
+      act(() => result.current.commit())
+      await waitFor(() => expect(result.current.busy).toBeNull())
+      expect(result.current.outcome).toEqual({ kind: 'committed', branch: 'feat/a' })
+    }
+
+    await commitToNewBranch()
+    if (inherited !== 'PR 링크를') {
+      // 앱 밖에서 이미 PR을 만들었다
+      await createPullRequest(gh, { repo: 'me/apco', head: 'feat/a', base: 'main', title: '고침' })
+    }
+    act(() => result.current.openPullRequest(result.current.offer!))
+    await waitFor(() => expect(result.current.awaitsPullRequest).toBe(false))
+
+    gh.moveBranch('me/apco', 'feat/a', null)
+    await commitToNewBranch()
+    expect(result.current.offer!.url).toBeUndefined()
+    expect(result.current.awaitsPullRequest).toBe(true)
+  },
+)

@@ -129,6 +129,36 @@ describe('커밋', () => {
   })
 })
 
+test('올라간 커밋을 폰에 정리하지 못한 동안에는, 그 앞 커밋의 브랜치와 PR을 보여주지 않는다', async () => {
+  const view = await readyToCommit()
+  await fill(newBranch(), 'feat/a')
+  await user.click(commitButton())
+  await committedTo('feat/a')
+  await tap('PR 만들기')
+  await screen.findByRole('link', { name: 'PR 보기' })
+
+  await closeChanges()
+  type(view, '// 하나 더')
+  leavePage()
+  await openChanges('변경 1')
+  await fill(message(), '하나 더')
+  await fill(newBranch(), 'feat/b')
+  const { put } = IDBObjectStore.prototype
+  const broken = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+    if (this.name === 'workspaces') throw new DOMException('가득 찼다', 'QuotaExceededError')
+    return put.apply(this, args)
+  })
+  await user.click(commitButton())
+  await screen.findByText('커밋은 올라갔는데 폰에 저장하지 못했어요. 이 화면을 닫지 마세요')
+  expect(screen.queryByText(/지난 커밋/)).toBeNull()
+  expect(screen.queryByRole('link', { name: 'PR 보기' })).toBeNull()
+
+  broken.mockRestore()
+  await tap('다시 시도')
+  await committedTo('feat/b')
+  await findButton('PR 만들기')
+})
+
 describe('PR', () => {
   /** feat/a에 커밋을 마친다 */
   async function commit(title = '할인 계산') {

@@ -22,7 +22,13 @@ export const isBranchName = (name: string) =>
   !/^(HEAD)?$|[\s\x00-\x1f\x7f~^:?*[\\]|\.\.|@\{|\/\/|^[/-]|[/.]$|\.lock(\/|$)|(^|\/)\./.test(name)
 
 /** 깃허브에 올라간 커밋. 폰에도 정리해야 끝난다 */
-type Landed = { drafts: Draft[]; next: SavedWorkspace; title: string }
+type Landed = {
+  drafts: Draft[]
+  next: SavedWorkspace
+  title: string
+  /** 브랜치도 이 커밋이 만들었다 */
+  isNew: boolean
+}
 
 type Outcome =
   | { kind: 'committed'; branch: string }
@@ -137,7 +143,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       return explain(e, branch, isNew)
     }
     // 깃허브는 256자가 넘는 PR 제목을 거절한다
-    await settle({ drafts, next, title: text.split('\n', 1)[0].trim().slice(0, 256) })
+    await settle({ drafts, next, title: text.split('\n', 1)[0].trim().slice(0, 256), isNew })
   }
 
   /** 올리지 못한 까닭을 알린다 */
@@ -168,7 +174,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
 
   /** 올라간 커밋을 폰에도 정리한다 */
   async function settle(landed: Landed) {
-    const { drafts, next, title } = landed
+    const { drafts, next, title, isNew } = landed
     try {
       await session.settle(drafts, next)
     } catch {
@@ -183,8 +189,8 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     suggestName()
     setOffer((last) => {
       if (branch === defaultBranch) return null
-      // 같은 브랜치에 이어서 올린 커밋은 그 브랜치의 PR에 들어간다
-      const same = last?.head === branch ? last : null
+      // 같은 브랜치에 이어서 올린 커밋은 그 브랜치의 PR에 들어간다. 새로 만든 브랜치는 이름이 같아도 다른 브랜치다
+      const same = !isNew && last?.head === branch ? last : null
       return { repo, head: branch, base: defaultBranch, title, url: same?.url, refused: same?.refused }
     })
     finish({ kind: 'committed', branch })
