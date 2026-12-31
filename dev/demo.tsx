@@ -2,6 +2,7 @@
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from '../src/App'
+import { CrashScreen } from '../src/CrashScreen'
 import { ApiError, AuthError, NetworkError } from '../src/github/client'
 import '../src/styles.css'
 import { createFakeGitHub, type FakeFiles } from './fakeGitHub'
@@ -211,6 +212,14 @@ const fake = createFakeGitHub({
 // 콘솔에서 실패를 켠다: fakeGitHub.failWith(new fakeGitHubErrors.NetworkError())
 Object.assign(window, { fakeGitHub: fake, fakeGitHubErrors: { ApiError, AuthError, NetworkError } })
 
+// 콘솔에서 그리다가 죽게 한다: crashDrawing()
+function Crash() {
+  const [crashing, setCrashing] = useState(false)
+  Object.assign(window, { crashDrawing: () => setCrashing(true) })
+  if (crashing) throw new Error('연습용 오류')
+  return null
+}
+
 function Demo() {
   const [noted, setNoted] = useState(false)
   return (
@@ -235,7 +244,10 @@ function Demo() {
           </button>
         </p>
       )}
-      <App makeGitHub={() => fake} />
+      <CrashScreen>
+        <App makeGitHub={() => fake} />
+        <Crash />
+      </CrashScreen>
     </>
   )
 }

@@ -142,13 +142,14 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
 
   function show({ path, text }: Content): OpenFile {
     const next = makeOpenFile(path, text)
+    // 편집기를 그리다가 죽으면 CrashScreen이 지우므로, 그리기 전에 적어야 한다
+    rememberOpenFile(session.workspace().repo, path)
     // 저장이 끝난 바로 그때 바꾼다. 미루면 그 틈에 친 글자가 저장에 실패했을 때 남은 곳이 없다
     flushSync(() => {
       setFile(next)
       setOpening(null)
       setListOpen(false)
     })
-    rememberOpenFile(session.workspace().repo, path)
     return next
   }
 
