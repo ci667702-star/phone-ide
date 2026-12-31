@@ -164,7 +164,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       return fail('이 브랜치에는 바로 커밋할 수 없어요. 새 브랜치에 커밋해 주세요')
     }
     // 4xx는 확실한 거절이다. 그 밖에는 올라갔는데 답만 받지 못했을 수 있다
-    if (!(e instanceof ApiError && e.status < 500)) unconfirmed.current.add(branch)
+    if (!(e instanceof ApiError && e.status >= 400 && e.status < 500)) unconfirmed.current.add(branch)
     const text =
       e instanceof NetworkError
         ? '인터넷이 끊겨 커밋됐는지 확인하지 못했어요. 코드는 폰에 남아 있어요'

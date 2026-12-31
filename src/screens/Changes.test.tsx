@@ -1255,6 +1255,7 @@ describe('커밋', () => {
     test.each([
       ['인터넷이 끊겼으면', new NetworkError(), UNCONFIRMED],
       ['깃허브가 탈이 났으면', new ApiError(502, 'Bad Gateway'), '깃허브 요청에 실패했어요 (502)'],
+      ['받은 답을 읽지 못했으면', new ApiError(201, '깃허브 요청 실패 (201)'), '깃허브 요청에 실패했어요 (201)'],
     ])('올라간 뒤에 %s 다시 시도해도 두 번 올리지 않고, 이미 올라갔을 수 있다고 알린다', async (_, error, first) => {
       const view = await readyToCommit()
       await fill(newBranch(), 'feat/a')
