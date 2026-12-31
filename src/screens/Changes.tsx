@@ -42,6 +42,8 @@ type Offer = {
   base: string
   title: string
   url?: string
+  /** 깃허브가 거절한 적이 있다. 앱을 다시 켜기 전에 만든 PR이 이미 있을 수 있다 */
+  refused?: boolean
   failure?: { text: string; canRetry: boolean }
 }
 
@@ -180,7 +182,12 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     setPicked(null)
     setTypedName(null)
     suggestName()
-    setOffer(branch === defaultBranch ? null : { repo, head: branch, base: defaultBranch, title })
+    setOffer((last) => {
+      if (branch === defaultBranch) return null
+      // 같은 브랜치에 이어서 올린 커밋은 그 브랜치의 PR에 들어간다
+      const same = last?.head === branch ? last : null
+      return { repo, head: branch, base: defaultBranch, title, url: same?.url, refused: same?.refused }
+    })
     finish({ kind: 'committed', branch })
   }
 
@@ -205,7 +212,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
         const text = refused
           ? 'PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지 확인해 주세요'
           : errorText(e)
-        setOffer({ ...offer, failure: { text, canRetry: !refused } })
+        setOffer({ ...offer, refused: refused || offer.refused, failure: { text, canRetry: !refused } })
       }
       setUnseen(true)
     })
@@ -226,6 +233,8 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     locked: busy !== null || outcome?.kind === 'unsettled',
     outcome,
     offer,
+    /** 마지막 커밋의 PR을 만들 일이 남아 있다 */
+    awaitsPullRequest: offer !== null && !offer.url && !offer.refused,
     /** 변경 화면이 닫힌 사이에 끝나 아직 보여주지 못한 결과가 있다 */
     unseen,
     markSeen: () => setUnseen(false),
@@ -238,8 +247,10 @@ type Commit = ReturnType<typeof useCommit>
 
 /** 변경 화면을 여는 버튼. 볼 것이 없으면 나오지 않는다 */
 export function ChangesButton({ count, commit, onClick }: { count: number; commit: Commit; onClick(): void }) {
+  const hasResult =
+    commit.unseen || commit.outcome?.kind === 'unsettled' || (count === 0 && commit.awaitsPullRequest)
   // 깃허브에 없는 것이 있다는 주황은 고친 파일 수에만 쓴다
-  if (commit.busy || commit.unseen || commit.outcome?.kind === 'unsettled') {
+  if (commit.busy || hasResult) {
     return (
       <button type="button" className="changes-button" onClick={onClick}>
         {commit.busy ? '올리는 중' : '커밋 결과'}

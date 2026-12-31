@@ -872,13 +872,12 @@ describe('커밋', () => {
     await openChanges('커밋 결과')
     await committedTo('feat/a')
     expect(screen.getByText('고친 파일이 없어요')).toBeTruthy()
-    await closeChanges()
-    expect(button('커밋 결과')).toBeNull()
-    expect(button(/^변경/)).toBeNull()
   })
 
   test('열어 둔 채로 끝나면 이미 본 것이다', async () => {
     await readyToCommit()
+    // 기본 브랜치에 커밋했으면 PR을 만들 일도 남지 않는다
+    await user.click(toCurrent())
     await user.click(commitButton())
     await screen.findByText('고친 파일이 없어요')
     expect(button('커밋 결과')).toBeNull()
@@ -1376,6 +1375,80 @@ describe('PR', () => {
     await tap('PR 만들기')
     await screen.findByRole('link', { name: 'PR 보기' })
     expect(sent('POST pulls').at(-1)![2]).toEqual({ title: '하나 더', head: 'feat/b', base: 'main' })
+  })
+
+  /** 더 고쳐서 feat/a에 이어서 커밋한다. 편집기가 보일 때 부른다 */
+  async function commitMore() {
+    type(await editorWith(editedA.text), '// 하나 더')
+    leavePage()
+    await openChanges('변경 1')
+    await fill(message(), '하나 더')
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(await onGitHub('feat/a', A)).toEqual(text(`${editedA.text}// 하나 더`))
+  }
+
+  test('같은 브랜치에 이어서 커밋하면 PR 링크가 그대로 있다', async () => {
+    await commit()
+    await tap('PR 만들기')
+    const { href } = await screen.findByRole<HTMLAnchorElement>('link', { name: 'PR 보기' })
+    await closeChanges()
+    await commitMore()
+    expect(screen.getByRole<HTMLAnchorElement>('link', { name: 'PR 보기' }).href).toBe(href)
+    expect(button('PR 만들기')).toBeNull()
+    await closeChanges()
+    expect(button('커밋 결과')).toBeNull()
+  })
+
+  test('PR을 만들 때까지는 본 결과도 다시 열 수 있다', async () => {
+    await commit()
+    await closeChanges()
+    // 커밋하지 않은 것이 있다는 주황은 아니다
+    expect(button('커밋 결과')!.className).toBe('changes-button')
+    await tap('파일 목록')
+    expect(button('커밋 결과')!.className).toBe('changes-button')
+    await tap('닫기')
+
+    // 고친 파일이 있으면 그 수가 먼저다
+    const view = await editorWith(editedA.text)
+    type(view, '// 하나 더')
+    leavePage()
+    expect((await findButton('변경 1')).className).toBe('changes-button uncommitted')
+    expect(button('커밋 결과')).toBeNull()
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: editedA.text } })
+    leavePage()
+
+    // 만들지 못했으면 아직 남은 일이다
+    await openChanges('커밋 결과')
+    gh.failWith(new NetworkError())
+    await tap('PR 만들기')
+    await screen.findByText('인터넷에 연결할 수 없어요')
+    gh.failWith(null)
+    await closeChanges()
+    await openChanges('커밋 결과')
+    await tap('PR 만들기')
+    await screen.findByRole('link', { name: 'PR 보기' })
+    await closeChanges()
+    expect(button('커밋 결과')).toBeNull()
+  })
+
+  test('깃허브가 PR을 거절했으면 끝난 일이다. 같은 브랜치에 이어서 커밋해도 그렇다', async () => {
+    await commit()
+    await gh.request('POST', '/repos/me/apco/pulls', { title: 't', head: 'feat/a', base: 'main' })
+    await tap('PR 만들기')
+    await screen.findByText(PR_REFUSED)
+    await closeChanges()
+    expect(button('커밋 결과')).toBeNull()
+
+    await commitMore()
+    // 앞선 거절이 이번 커밋의 결과처럼 보이면 안 된다. PR은 다시 만들어 볼 수 있다
+    expect(alerts()).toEqual([])
+    gh.failWith(new NetworkError())
+    await tap('PR 만들기')
+    await screen.findByText('인터넷에 연결할 수 없어요')
+    await closeChanges()
+    expect(button('커밋 결과')).toBeNull()
   })
 
   test('이미 PR이 있으면 확인해 달라고 알린다', async () => {
