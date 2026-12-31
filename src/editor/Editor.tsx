@@ -52,6 +52,23 @@ function detectIndentUnit(path: string, text: string): string {
   return /\.java$/i.test(path) ? '    ' : '  '
 }
 
+/** 화면 키보드가 열려 편집기가 낮아질 때, 방금 누른 줄이 그 밑에 숨지 않게 한다 */
+function keepCursorVisible(): Extension {
+  let height = 0
+  return EditorView.updateListener.of(({ view, docChanged, geometryChanged }) => {
+    if (docChanged || !geometryChanged) return
+    const editor = view.scrollDOM.getBoundingClientRect()
+    const before = height
+    height = editor.height
+    if (height >= before || !view.hasFocus) return
+    const { head } = view.state.selection.main
+    const cursor = view.coordsAtPos(head)
+    // 커서를 두고 다른 곳을 보고 있었으면 그대로 둔다
+    if (!cursor || cursor.top < editor.top || cursor.bottom > editor.top + before) return
+    view.dispatch({ effects: EditorView.scrollIntoView(head) })
+  })
+}
+
 export function createEditorState(path: string, text: string, onChange: (text: string) => void): EditorState {
   const eol = detectEol(text)
   return EditorState.create({
@@ -73,6 +90,7 @@ export function createEditorState(path: string, text: string, onChange: (text: s
       indentUnit.of(detectIndentUnit(path, text)),
       languageFor(path),
       structure,
+      keepCursorVisible(),
       EditorView.contentAttributes.of({
         'aria-label': '코드 편집기',
         autocapitalize: 'off',
