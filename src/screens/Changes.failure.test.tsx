@@ -450,6 +450,30 @@ describe('답을 받지 못한 커밋', () => {
     expect(await record()).toBeNull()
   })
 
+  test('그렇게 다시 보내는 사이에 원래대로 고친 글도 변경으로 남고, 파일도 닫히지 않는다', async () => {
+    const view = await readyFor('feat/a')
+    let answer!: () => void
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    intercept('POST git/refs', async (send) => {
+      await send()
+      await answered
+      return send()
+    })
+    await user.click(commitButton())
+    await waitFor(() => expect(sent('POST git/refs')).toHaveLength(1))
+    await closeChanges()
+    rewrite(view, 'class A {}\n')
+    await waitFor(async () => expect(await drafts('main')).toEqual([]))
+    answer()
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(changedNames()).toEqual(['A.java'])
+    expect(await drafts('feat/a')).toEqual([[editedA.text, 'class A {}\n']])
+    await closeChanges()
+    expect(await editorWith('class A {}\n')).toBe(view)
+    expect(listIsOpen()).toBe(false)
+  })
+
   test('이미 있는 브랜치라는데 내 커밋인지 확인하지 못했으면, 기록을 남기고 다음에 확인한다', async () => {
     await readyFor('feat/a')
     intercept('POST git/refs', async (send) => {

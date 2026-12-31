@@ -178,8 +178,8 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     })
   }
 
-  /** 답을 받지 못한 커밋 가운데 깃허브에 올라가 있는 것. 확인하지 못하면 던진다 */
-  async function findLanded(): Promise<Landed | null> {
+  /** 답을 받지 못한 커밋 가운데 깃허브에 올라가 있는 것. mine은 지금 보내던 커밋이다. 확인하지 못하면 던진다 */
+  async function findLanded(mine?: SentCommit): Promise<Landed | null> {
     if (unanswered.current.length === 0) {
       const sent = await session.sent()
       if (sent) unanswered.current = [sent]
@@ -192,15 +192,15 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
         unanswered.current = [sent]
         await keepRecord()
       }
-      return { ...sent, foundLater: true }
+      return { ...sent, foundLater: sent !== mine }
     }
     return null
   }
 
   /** 답을 받지 못한 커밋부터 찾아 정리한다. 찾았거나 확인하지 못해서 새로 보내면 안 되면 true */
-  async function resolveUnanswered(): Promise<boolean> {
+  async function resolveUnanswered(mine?: SentCommit): Promise<boolean> {
     try {
-      const found = await findLanded()
+      const found = await findLanded(mine)
       if (!found) return false
       await settle(found)
     } catch (e) {
@@ -244,8 +244,10 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     // 멈춘 탭은 이어서 올리지 않는다. 올라가도 폰에 적을 수 없어, 넘겨받은 탭에서 같은 변경을 또 커밋하게 된다
     const uploader: GitHub = { ...gh, request: (method, path, body) => write(() => gh.request(method, path, body)) }
     const earlier = unanswered.current
+    let mine: SentCommit | undefined
     const beforeRef = (next: SavedWorkspace) => {
-      unanswered.current = [{ drafts, next, message: text, isNew }, ...earlier]
+      mine = { drafts, next, message: text, isNew }
+      unanswered.current = [mine, ...earlier]
       return keepRecord()
     }
     let next: SavedWorkspace
@@ -254,8 +256,8 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       next = await commitDrafts(uploader, workspace, drafts, text, to, beforeRef)
     } catch (e) {
       // 답이 끊기면 브라우저가 스스로 다시 보내기도 한다. 그러면 이 커밋이나 앞선 커밋이 이미 올라가 있어서 거절당한다
-      if ((e instanceof BranchExistsError || e instanceof ConflictError) && (await resolveUnanswered())) return
-      if (isRefused(e) && unanswered.current !== earlier) {
+      if ((e instanceof BranchExistsError || e instanceof ConflictError) && (await resolveUnanswered(mine))) return
+      if (isRefused(e) && mine) {
         unanswered.current = earlier
         await keepRecord()
       }
