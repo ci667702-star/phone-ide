@@ -63,8 +63,8 @@ encodeBase64Text(text: string): string
 detectEol(text: string): '\r\n' | '\n'         // 모든 줄이 CRLF일 때만 '\r\n'
 ```
 
-- [ ] **Step 1:** `phone-ide/`에서 `git init`, Vite React TypeScript 구성을 만든다. 의존성은 위 Tech Stack과 `@codemirror/lang-{java,javascript,html,css}`, 개발용은 `jsdom`, `fake-indexeddb`, `@testing-library/react`, `@testing-library/user-event`. Vitest 환경은 `jsdom`, `test-setup.ts`는 `fake-indexeddb/auto`를 불러온다. 스크립트: `dev`, `build`(`tsc --noEmit && vite build`), `test`(`vitest run`).
-- [ ] **Step 2:** 실패하는 테스트를 쓴다.
+- [x] **Step 1:** `phone-ide/`에서 `git init`, Vite React TypeScript 구성을 만든다. 의존성은 위 Tech Stack과 `@codemirror/lang-{java,javascript,html,css}`, 개발용은 `jsdom`, `fake-indexeddb`, `@testing-library/react`, `@testing-library/user-event`. Vitest 환경은 `jsdom`, `test-setup.ts`는 `fake-indexeddb/auto`를 불러온다. 스크립트: `dev`, `build`(`tsc --noEmit && vite build`), `test`(`vitest run`).
+- [x] **Step 2:** 실패하는 테스트를 쓴다.
 ```ts
 test('한글과 BOM이 왕복해도 같다', () => {
   const s = '\uFEFF// 안녕 👋\r\n'
@@ -81,9 +81,9 @@ test('줄바꿈 판별', () => {
   expect(detectEol('a')).toBe('\n')
 })
 ```
-- [ ] **Step 3:** `npx vitest run src/lib` → 함수가 없어 FAIL.
-- [ ] **Step 4:** 구현한다. 디코딩은 `new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })`를 쓴다.
-- [ ] **Step 5:** 같은 명령 PASS, `npm run build` 성공. 커밋 `feat: 프로젝트와 텍스트 변환`.
+- [x] **Step 3:** `npx vitest run src/lib` → 함수가 없어 FAIL.
+- [x] **Step 4:** 구현한다. 디코딩은 `new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })`를 쓴다.
+- [x] **Step 5:** 같은 명령 PASS, `npm run build` 성공. 커밋 `feat: 프로젝트와 텍스트 변환`.
 
 ### Task 2: 깃허브 읽기
 
@@ -109,7 +109,7 @@ createGitHub(token: string, fetchFn?: typeof fetch): GitHub
 refPath(branch: string): string   // 'feat/a#b' → 'heads/feat/a%23b'
 ```
 
-- [ ] **Step 1:** 가짜 `fetch`로 실패하는 테스트를 쓴다. 테스트 이름과 확인할 값:
+- [x] **Step 1:** 가짜 `fetch`로 실패하는 테스트를 쓴다. 테스트 이름과 확인할 값:
   - `모든 요청에 인증 헤더를 붙인다`: `Authorization: Bearer t`, `Accept: application/vnd.github+json`이 있고 URL에 토큰이 없다.
   - `다음 페이지까지 읽는다`: 첫 응답의 `Link`에 `rel="next"`가 있으면 두 페이지의 레포를 합친다.
   - `푸시 권한이 없는 레포는 뺀다`: `permissions.push: false`인 레포가 결과에 없다.
@@ -118,9 +118,9 @@ refPath(branch: string): string   // 'feat/a#b' → 'heads/feat/a%23b'
   - `심볼릭 링크(120000)는 목록에서 뺀다`.
   - `1048577바이트 파일은 요청 없이 too-large`, `1048576바이트는 읽는다`.
   - `refPath('feat/a#b')`는 `'heads/feat/a%23b'`.
-- [ ] **Step 2:** `npx vitest run src/github/client.test.ts` → FAIL.
-- [ ] **Step 3:** 구현한다. 경로는 `/user/repos?per_page=100&sort=pushed`, `/repos/{r}/branches?per_page=100`, `/repos/{r}/git/ref/{refPath}` → `/git/commits/{sha}` → `/git/trees/{treeSha}?recursive=1`, `/git/blobs/{sha}`. 요청은 `cache: 'no-store'`로 보낸다.
-- [ ] **Step 4:** 같은 명령 PASS. 커밋 `feat: 깃허브 읽기`.
+- [x] **Step 2:** `npx vitest run src/github/client.test.ts` → FAIL.
+- [x] **Step 3:** 구현한다. 경로는 `/user/repos?per_page=100&sort=pushed`, `/repos/{r}/branches?per_page=100`, `/repos/{r}/git/ref/{refPath}` → `/git/commits/{sha}` → `/git/trees/{treeSha}?recursive=1`, `/git/blobs/{sha}`. 요청은 `cache: 'no-store'`로 보낸다.
+- [x] **Step 4:** 같은 명령 PASS. 커밋 `feat: 깃허브 읽기`.
 
 ### Task 3: 폰에 저장
 
@@ -152,7 +152,7 @@ interface DraftSession {
 createDraftSession(workspace: SavedWorkspace): DraftSession
 ```
 
-- [ ] **Step 1:** 실패하는 테스트를 쓴다.
+- [x] **Step 1:** 실패하는 테스트를 쓴다.
 ```ts
 const d = { repo: 'me/app', branch: 'main', path: 'A.java', mode: '100644', baseText: 'a', text: 'b' }
 const next = { repo: 'me/app', branch: 'phone/x', defaultBranch: 'main',
@@ -180,10 +180,10 @@ test('로그아웃해도 초안은 남는다', async () => {
 })
 ```
   `빈 새 파일도 초안으로 남는다`: `baseText: null, text: ''`를 저장하면 목록에 있다. 각 테스트 전에 모든 저장소를 비운다. 커밋하는 동안 새로 고친 다른 파일의 초안도 새 브랜치로 옮겨지는 테스트를 하나 더 쓴다.
-- [ ] **Step 2:** `npx vitest run src/store` → FAIL.
-- [ ] **Step 3:** `idb`로 구현한다. 초안 키는 `[repo, branch, path]`. `settleCommit`은 초안과 작업 공간을 트랜잭션 하나로 바꾼다.
-- [ ] **Step 4:** 같은 명령 PASS. 커밋 `feat: 토큰과 초안 저장`.
-- [ ] **Step 5:** `session.test.ts`에 실패하는 테스트를 쓴다. `d`와 `next`는 위와 같고, 시작 작업 공간은 `main` 브랜치다.
+- [x] **Step 2:** `npx vitest run src/store` → FAIL.
+- [x] **Step 3:** `idb`로 구현한다. 초안 키는 `[repo, branch, path]`. `settleCommit`은 초안과 작업 공간을 트랜잭션 하나로 바꾼다.
+- [x] **Step 4:** 같은 명령 PASS. 커밋 `feat: 토큰과 초안 저장`.
+- [x] **Step 5:** `session.test.ts`에 실패하는 테스트를 쓴다. `d`와 `next`는 위와 같고, 시작 작업 공간은 `main` 브랜치다.
 ```ts
 test('정리하는 사이에 온 저장은 새 브랜치에 적힌다', async () => {
   const s = createDraftSession(main)
@@ -196,7 +196,7 @@ test('정리하는 사이에 온 저장은 새 브랜치에 적힌다', async ()
 })
 ```
   그리고: `정리 뒤 커밋한 내용 그대로 저장하면 초안이 없다`, `앞선 저장이 실패해도 다음 저장은 된다`, `정리에 실패하면 작업 공간과 기준 내용이 그대로다`, `새 파일을 버리면 초안이 사라진다`, `열지 않은 파일을 저장하면 오류를 낸다`, `정리 전에 읽은 내용으로는 열 수 없다`, `drafts는 기다리지 않은 저장까지 담는다`.
-- [ ] **Step 6:** 구현하고 `npx vitest run src/store` PASS. `putDraft`와 `deleteDraft`는 요청한 바로 뒤 `tx.commit()`을 불러, 새로고침으로 화면이 사라져도 저장이 끝나게 한다. 커밋 `feat: 저장과 커밋 정리를 순서대로`.
+- [x] **Step 6:** 구현하고 `npx vitest run src/store` PASS. `putDraft`와 `deleteDraft`는 요청한 바로 뒤 `tx.commit()`을 불러, 새로고침으로 화면이 사라져도 저장이 끝나게 한다. 커밋 `feat: 저장과 커밋 정리를 순서대로`.
 
 ### Task 4: 커밋과 PR
 
@@ -213,7 +213,7 @@ createPullRequest(gh: GitHub, p: { repo: string; head: string; base: string; tit
 suggestBranch(now: Date): string           // 'phone/20261230-1405', 폰의 현지 시각
 ```
 
-- [ ] **Step 1:** 요청을 기록하는 가짜 `GitHub`로 실패하는 테스트를 쓴다.
+- [x] **Step 1:** 요청을 기록하는 가짜 `GitHub`로 실패하는 테스트를 쓴다.
   - `두 파일을 커밋 하나로 만든다`: blob 2번, tree 1번, commit 1번, ref 1번 순서. `base_tree`는 `ws.tree.treeSha`, `parents`는 `[ws.tree.headSha]`.
   - `실행 권한을 유지한다`: `gradlew` 초안의 tree 항목이 `mode: '100755'`.
   - `새 브랜치`: `POST /git/refs`에 `ref: 'refs/heads/phone/x'`.
@@ -222,9 +222,9 @@ suggestBranch(now: Date): string           // 'phone/20261230-1405', 폰의 현�
   - `새 파일`: `baseText: null`인 초안은 `mode: '100644'`로 tree에 들어가고, 결과 목록에 경로순으로 추가된다.
   - `결과 작업 공간`: 새 브랜치 이름, 새 `headSha`와 `treeSha`, 고친 항목만 새 blob sha와 바이트 크기로 바뀐 목록.
   - `suggestBranch(new Date(2026, 11, 30, 14, 5))`는 `'phone/20261230-1405'`.
-- [ ] **Step 2:** `npx vitest run src/github/commit.test.ts` → FAIL.
-- [ ] **Step 3:** 구현한다. blob은 `encodeBase64Text`와 `encoding: 'base64'`로 보낸다. 자동 재시도는 하지 않는다.
-- [ ] **Step 4:** 같은 명령 PASS. 커밋 `feat: 커밋과 PR 만들기`.
+- [x] **Step 2:** `npx vitest run src/github/commit.test.ts` → FAIL.
+- [x] **Step 3:** 구현한다. blob은 `encodeBase64Text`와 `encoding: 'base64'`로 보낸다. 자동 재시도는 하지 않는다.
+- [x] **Step 4:** 같은 명령 PASS. 커밋 `feat: 커밋과 PR 만들기`.
 
 ### Task 5: 편집기, 기호줄, 자동 저장
 
@@ -239,7 +239,7 @@ createAutosave(save: (text: string) => Promise<void>, delayMs?: number /* 800 */
   { change(text: string): void; flush(): Promise<void>; dispose(): void }
 ```
 
-- [ ] **Step 1:** 실패하는 테스트를 쓴다.
+- [x] **Step 1:** 실패하는 테스트를 쓴다.
   - `CRLF 유지`: `'a\r\nb\r\n'`을 열고 맨 앞에 `x`를 넣으면 `onChange`가 `'xa\r\nb\r\n'`을 받는다.
   - `섞인 줄바꿈 유지`: `'a\r\nb\n'`에 같은 입력을 하면 `'xa\r\nb\n'`.
   - `기호줄`: `{`는 커서 위치에 `{` 한 글자를 넣고, Tab은 들여쓰기, ←와 →는 커서를 한 칸 옮기고, ↶는 되돌린다.
@@ -247,9 +247,9 @@ createAutosave(save: (text: string) => Promise<void>, delayMs?: number /* 800 */
   - `자동 저장`(가짜 타이머): 마지막 입력 799ms 뒤에는 저장 0번, 800ms에 마지막 내용으로 1번.
   - `화면을 벗어나면 바로 저장`: `visibilitychange`(hidden)와 `pagehide`에서 남은 내용을 저장한다.
   - `저장 순서`: 앞선 저장이 느려도 마지막 내용이 마지막에 저장된다.
-- [ ] **Step 2:** `npx vitest run src/editor` → FAIL.
-- [ ] **Step 3:** 구현한다. `EditorState.lineSeparator.of(detectEol(text))`를 쓰고 내용은 `state.sliceDoc()`으로 꺼낸다(`doc.toString()`은 줄바꿈을 바꾼다). 언어는 확장자로 고른다: java, js/jsx/ts/tsx, html, css, 나머지는 일반 텍스트. 글자는 16px 이상으로 해서 아이폰의 자동 확대를 막고, 자동 대문자와 맞춤법 검사는 끈다.
-- [ ] **Step 4:** 같은 명령 PASS. 커밋 `feat: 편집기와 자동 저장`.
+- [x] **Step 2:** `npx vitest run src/editor` → FAIL.
+- [x] **Step 3:** 구현한다. `EditorState.lineSeparator.of(detectEol(text))`를 쓰고 내용은 `state.sliceDoc()`으로 꺼낸다(`doc.toString()`은 줄바꿈을 바꾼다). 언어는 확장자로 고른다: java, js/jsx/ts/tsx, html, css, 나머지는 일반 텍스트. 글자는 16px 이상으로 해서 아이폰의 자동 확대를 막고, 자동 대문자와 맞춤법 검사는 끈다.
+- [x] **Step 4:** 같은 명령 PASS. 커밋 `feat: 편집기와 자동 저장`.
 
 ### Task 6: 연결부터 편집까지
 
@@ -267,7 +267,7 @@ errorText(error: unknown): string                                               
 type Tree = { headSha: string; treeSha: string; entries: Entry[]; blocked: string[]; truncated: boolean }
 ```
 
-- [ ] **Step 1:** 가짜 `GitHub`를 넣어 실패하는 테스트를 쓴다.
+- [x] **Step 1:** 가짜 `GitHub`를 넣어 실패하는 테스트를 쓴다.
   - `토큰 입력 → 레포 → 브랜치 → 파일 → 편집`까지 이어지고, 고친 파일에 `●`가 붙는다.
   - `토큰 다듬기`: 앞뒤 공백은 지운다. 보이는 ASCII가 아닌 글자가 섞이면 요청 없이 아래와 같은 안내를 보여준다.
   - `잘못된 토큰은 저장하지 않는다`: `listRepos`가 `AuthError`면 `토큰이 맞지 않거나 만료됐어요`를 보여준다.
@@ -288,11 +288,11 @@ type Tree = { headSha: string; treeSha: string; entries: Entry[]; blocked: strin
   - `newPathError`: 빈 값, `/a`, `a/`, `a//b`, `../a`, `a/./b`, `.git/x`, 역슬래시가 든 경로, 이미 있는 파일, 기존 파일을 폴더로 쓰는 경로(`A.java/B`), 기존 폴더와 같은 경로는 오류 문구를 돌려준다. `src/B.java`는 `null`.
   - `보이지 않는 항목도 덮어쓰지 않는다`: `blocked`에 있는 경로와 그 아래 경로도 새 파일로 만들 수 없다. `truncated`면 `＋ 새 파일`이 꺼지고 `파일이 너무 많아 새 파일은 만들 수 없어요`가 보인다.
   - `빈 레포`(브랜치 0개)면 `아직 커밋이 없는 레포예요`.
-- [ ] **Step 2:** `npx vitest run src/App.test.tsx` → FAIL.
-- [ ] **Step 3:** 구현한다. 연결 화면에는 필요한 권한 두 가지, 레포를 골라서 허용하라는 안내, 짧은 만료일 안내, `https://github.com/settings/personal-access-tokens/new` 링크를 둔다. 입력칸은 `type="password"`. `☰`를 누르면 경로 검색이 되는 파일 목록이 열린다. 파일을 바꾸기 전에 `flush()`를 기다린다.
+- [x] **Step 2:** `npx vitest run src/App.test.tsx` → FAIL.
+- [x] **Step 3:** 구현한다. 연결 화면에는 필요한 권한 두 가지, 레포를 골라서 허용하라는 안내, 짧은 만료일 안내, `https://github.com/settings/personal-access-tokens/new` 링크를 둔다. 입력칸은 `type="password"`. `☰`를 누르면 경로 검색이 되는 파일 목록이 열린다. 파일을 바꾸기 전에 `flush()`를 기다린다.
   같은 명령 PASS. 커밋 `feat: 레포를 열고 편집하기`.
-- [ ] **Step 4:** 기호줄을 키보드 위에 붙인다. viewport 메타에 `interactive-widget=resizes-content`를 넣고, 아이폰은 `visualViewport`의 높이에 맞춘다. 실수로 당겨서 새로고침되지 않게 `overscroll-behavior: none`을 준다. 파일 목록이 열려 있을 때 폰의 뒤로 가기는 앱을 나가지 않고 목록을 닫는다. 편집하다가 토큰이 만료돼 뜬 연결 화면과 `레포 바꾸기`로 연 레포 화면에서도 버튼이나 뒤로 가기로 편집하던 화면에 돌아간다. 그동안 편집기는 없애지 않고 숨겨 두므로 인터넷이 없어도 돌아갈 수 있다.
-- [ ] **Step 5:** 디자인을 입힌다. `dev/demo.html`은 가짜 깃허브로 앱을 띄운다. `npm run dev`로 360x740 화면에서 밝은 화면과 어두운 화면, 가로 스크롤이 없는지, 쓰자마자 새로고침해도 내용이 남는지 확인한다. 커밋 `feat: 폰 화면에 맞추기`.
+- [x] **Step 4:** 기호줄을 키보드 위에 붙인다. viewport 메타에 `interactive-widget=resizes-content`를 넣고, 아이폰은 `visualViewport`의 높이에 맞춘다. 실수로 당겨서 새로고침되지 않게 `overscroll-behavior: none`을 준다. 파일 목록이 열려 있을 때 폰의 뒤로 가기는 앱을 나가지 않고 목록을 닫는다. 편집하다가 토큰이 만료돼 뜬 연결 화면과 `레포 바꾸기`로 연 레포 화면에서도 버튼이나 뒤로 가기로 편집하던 화면에 돌아간다. 그동안 편집기는 없애지 않고 숨겨 두므로 인터넷이 없어도 돌아갈 수 있다.
+- [x] **Step 5:** 디자인을 입힌다. `dev/demo.html`은 가짜 깃허브로 앱을 띄운다. `npm run dev`로 360x740 화면에서 밝은 화면과 어두운 화면, 가로 스크롤이 없는지, 쓰자마자 새로고침해도 내용이 남는지 확인한다. 커밋 `feat: 폰 화면에 맞추기`.
 
 ### Task 7: 변경 확인, 커밋, PR
 
@@ -303,7 +303,7 @@ type Tree = { headSha: string; treeSha: string; entries: Entry[]; blocked: strin
 Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorkspace): void; onBack(): void })
 ```
 
-- [ ] **Step 1:** 실패하는 테스트를 쓴다.
+- [x] **Step 1:** 실패하는 테스트를 쓴다.
   - `바뀐 줄을 보여준다`: 추가는 `+`, 삭제는 `-`를 붙여 색 없이도 구분된다.
   - `새 파일`은 `새 파일` 표시와 함께 모든 줄이 `+`로 보이고, 빈 파일도 목록에 나온다. 되돌리면 파일이 목록에서 사라진다.
   - `마지막 글자까지 커밋한다`: 쓰자마자 변경 화면을 열거나 커밋해도, 편집기의 `flush()`와 `session.drafts()`를 거쳐 방금 쓴 내용이 들어간다.
@@ -316,25 +316,25 @@ Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorks
   - `되돌리기`: 확인을 거친 뒤 그 파일의 초안만 지운다.
   - `뒤로 가기`: 폰의 뒤로 가기는 변경 화면을 닫고 편집기로 돌아간다. 커밋은 계속 진행된다.
   - `PR`: 새 브랜치에 커밋한 뒤 `PR 만들기`를 누르면 `base`가 그 브랜치가 갈라져 나온 브랜치이고, 완료 뒤 PR 링크가 보인다. 앱이 만든 브랜치에서 또 만든 브랜치는 처음 갈라져 나온 곳을 이어받는다. 갈라져 나온 곳을 모르거나 자기 자신이면 `defaultBranch`이고, 그것도 자기 자신이면 만들지 않는다. 버튼 바로 위에 `<head> → <base>`를 보여준다. 422면 `PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지 확인해 주세요`.
-- [ ] **Step 2:** `npx vitest run src/screens` → FAIL.
-- [ ] **Step 3:** `diff`의 `structuredPatch`(앞뒤 3줄)로 구현한다. 커밋에 성공하면 `session.settle` → `onCommitted` 순서로 부르고, 되돌리기는 `session.discard`를 쓴다. 열린 편집기는 옮겨진 초안이 있으면 그 내용을 이어서 쓰고, 되돌린 파일이면 원래 내용으로 바뀐다. 올리는 동안에는 되돌리기를 끈다.
-- [ ] **Step 4:** `npm test` 전체 PASS. 커밋 `feat: 변경 확인과 커밋`.
+- [x] **Step 2:** `npx vitest run src/screens` → FAIL.
+- [x] **Step 3:** `diff`의 `structuredPatch`(앞뒤 3줄)로 구현한다. 커밋에 성공하면 `session.settle` → `onCommitted` 순서로 부르고, 되돌리기는 `session.discard`를 쓴다. 열린 편집기는 옮겨진 초안이 있으면 그 내용을 이어서 쓰고, 되돌린 파일이면 원래 내용으로 바뀐다. 올리는 동안에는 되돌리기를 끈다.
+- [x] **Step 4:** `npm test` 전체 PASS. 커밋 `feat: 변경 확인과 커밋`.
 
 ### Task 8: 홈 화면 설치와 실제 확인
 
 **Files:** Modify `vite.config.ts`, `index.html`, `src/App.tsx` · Create `src/useOnlyTab.ts`, `public/icon-192.png`, `public/icon-512.png`, `README.md` · Test `src/useOnlyTab.test.tsx`
 
-- [ ] **Step 1:** `vite-plugin-pwa`를 `registerType: 'prompt'`로 넣는다. 편집 중에 저절로 새로고침되지 않게 하려는 것이다. 앱 파일만 캐시하고 `api.github.com` 응답은 캐시하지 않는다. 새 버전 안내를 누르면 `flush()`를 기다린 뒤 새로고침한다.
+- [x] **Step 1:** `vite-plugin-pwa`를 `registerType: 'prompt'`로 넣는다. 편집 중에 저절로 새로고침되지 않게 하려는 것이다. 앱 파일만 캐시하고 `api.github.com` 응답은 캐시하지 않는다. 새 버전 안내를 누르면 `flush()`를 기다린 뒤 새로고침한다.
   홈 화면 앱과 브라우저 탭은 같은 저장소를 쓴다. 옛 탭이 새로 쓴 코드를 덮지 않게, 한 번에 한 곳에서만 편집한다(`navigator.locks`). 나중에 연 쪽이 요청하면 먼저 연 쪽은 쓰던 글을 저장한 다음 잠금을 내주고, `다른 탭에서 열어서 여기서는 멈췄어요`와 `여기서 이어서 쓰기` 버튼을 보여준다. 나중에 연 쪽은 잠금을 얻은 뒤에 저장소를 읽는다. 1초 안에 내주지 않으면(브라우저가 재워 둔 탭) 빼앗는다(`steal`). 버튼은 새로고침해서 다시 이어받는다. `navigator.locks`가 없으면 그냥 동작한다.
-- [ ] **Step 2:** 빌드할 때만 CSP를 넣는다: `default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'`.
-- [ ] **Step 3:** `npm test`와 `npm run build`가 통과하고, `npx vite preview`에서 콘솔에 CSP 오류가 없으며, 네트워크를 끊고 새로고침해도 앱이 열린다.
+- [x] **Step 2:** 빌드할 때만 CSP를 넣는다: `default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'`.
+- [x] **Step 3:** `npm test`와 `npm run build`가 통과하고, `npx vite preview`에서 콘솔에 CSP 오류가 없으며, 네트워크를 끊고 새로고침해도 앱이 열린다.
 - [ ] **Step 4:** 사용자에게 HTTPS로 올릴 곳과 시험용 레포를 확인받는다. 확인 없이 배포하거나 실제 레포에 커밋하지 않는다.
 - [ ] **Step 5:** 사용자가 폰에서 직접 토큰을 넣고 확인한다.
   - 두 파일을 고치고 새 파일 하나를 만든 뒤 앱을 완전히 껐다 켜도 내용이 남는다. 쓰자마자 새로고침해도 남는다.
   - 새 브랜치에 커밋 하나로 올라가고, 깃허브에서 바뀐 줄이 고친 줄과 같다.
   - PR이 만들어진다.
   - 한글 입력이 끊기거나 중복되지 않고, 기호줄이 키보드 위에 보인다.
-- [ ] **Step 6:** README에 토큰 만드는 법과 실행 방법을 쓴다. 커밋 `feat: 홈 화면 설치 지원`.
+- [x] **Step 6:** README에 토큰 만드는 법과 실행 방법을 쓴다. 커밋 `feat: 홈 화면 설치 지원`.
 
 ## 이번에 하지 않는 것
 
