@@ -36,13 +36,15 @@ describe('꺾인 줄의 들여쓰기', () => {
     expect(hang(view)).toBe('')
   })
 
-  // 안드로이드에서 줄의 속성을 건드리면 한글 조합이 끊긴다
-  test('줄 끝에 글자를 쳐도 그 줄의 속성은 건드리지 않는다', () => {
+  // 안드로이드에서 줄의 속성을 건드리거나 줄을 새로 만들면 한글 조합이 끊긴다
+  test('줄 끝에 글자를 쳐도 그 줄은 그대로 두고 속성도 건드리지 않는다', () => {
     const view = open('    int a;')
+    const [line] = lines(view)
     const observer = new MutationObserver(() => {})
-    observer.observe(lines(view)[0], { attributes: true, attributeFilter: ['style'] })
+    observer.observe(line, { attributes: true, attributeFilter: ['style'] })
     view.dispatch({ changes: { from: view.state.doc.length, insert: ' // 가' }, userEvent: 'input.type' })
     expect(observer.takeRecords()).toEqual([])
+    expect(lines(view)[0]).toBe(line)
     expect(lines(view)[0].textContent).toBe('    int a; // 가')
     expect(hang(view)).toBe('6')
     observer.disconnect()
