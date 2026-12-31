@@ -327,7 +327,7 @@ Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorks
 - [ ] **Step 1:** `vite-plugin-pwa`를 `registerType: 'prompt'`로 넣는다. 편집 중에 저절로 새로고침되지 않게 하려는 것이다. 앱 파일만 캐시하고 `api.github.com` 응답은 캐시하지 않는다. 새 버전 안내를 누르면 `flush()`를 기다린 뒤 새로고침한다.
   홈 화면 앱과 브라우저 탭은 같은 저장소를 쓴다. 옛 탭이 새로 쓴 코드를 덮지 않게, 한 번에 한 곳에서만 편집한다(`navigator.locks`). 나중에 연 쪽이 요청하면 먼저 연 쪽은 쓰던 글을 저장한 다음 잠금을 내주고, `다른 탭에서 열어서 여기서는 멈췄어요`와 `여기서 이어서 쓰기` 버튼을 보여준다. 나중에 연 쪽은 잠금을 얻은 뒤에 저장소를 읽는다. 1초 안에 내주지 않으면(브라우저가 재워 둔 탭) 빼앗는다(`steal`). 버튼은 새로고침해서 다시 이어받는다. `navigator.locks`가 없으면 그냥 동작한다.
 - [ ] **Step 2:** 빌드할 때만 CSP를 넣는다: `default-src 'self'; connect-src 'self' https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'`.
-- [ ] **Step 3:** `npm test`와 `npm run build`가 통과하고, `npm run preview`에서 콘솔에 CSP 오류가 없으며, 네트워크를 끊고 새로고침해도 앱이 열린다.
+- [ ] **Step 3:** `npm test`와 `npm run build`가 통과하고, `npx vite preview`에서 콘솔에 CSP 오류가 없으며, 네트워크를 끊고 새로고침해도 앱이 열린다.
 - [ ] **Step 4:** 사용자에게 HTTPS로 올릴 곳과 시험용 레포를 확인받는다. 확인 없이 배포하거나 실제 레포에 커밋하지 않는다.
 - [ ] **Step 5:** 사용자가 폰에서 직접 토큰을 넣고 확인한다.
   - 두 파일을 고치고 새 파일 하나를 만든 뒤 앱을 완전히 껐다 켜도 내용이 남는다. 쓰자마자 새로고침해도 남는다.
