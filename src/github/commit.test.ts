@@ -139,8 +139,14 @@ describe('commitDrafts', () => {
     await expect(commitDrafts(gh, ws, two, 'm', toNew)).rejects.toBeInstanceOf(BranchExistsError)
   })
 
+  it('새 브랜치를 그 밖의 까닭으로 거절하면 BranchRejectedError', async () => {
+    const { gh } = fakeGitHub(failOn('POST', '/git/refs', new ApiError(422, 'Reference name is not valid')))
+    const result = commitDrafts(gh, ws, two, 'm', toNew)
+    await expect(result).rejects.toBeInstanceOf(BranchRejectedError)
+    await expect(result).rejects.toThrow('Reference name is not valid')
+  })
+
   it.each([
-    ['POST', toNew, new ApiError(422, 'Reference name is not valid')],
     ['POST', toNew, new ApiError(403, 'Reference already exists')],
     ['PATCH', toCurrent, new ApiError(403, 'Resource not accessible by personal access token')],
     ['PATCH', toCurrent, new NetworkError('네트워크')],

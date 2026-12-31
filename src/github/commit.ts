@@ -5,7 +5,7 @@ import { ApiError, refPath, type GitHub } from './client'
 export type Target = { kind: 'new'; branch: string } | { kind: 'current' }
 
 export class ConflictError extends Error {} // 현재 브랜치가 앞서 나감
-export class BranchRejectedError extends Error {} // 보호됐거나 지워져서 현재 브랜치에 바로 커밋할 수 없음
+export class BranchRejectedError extends Error {} // 보호됐거나 지워진 브랜치거나, 깃허브가 받지 않는 새 이름
 export class BranchExistsError extends Error {}
 
 export async function commitDrafts(
@@ -53,8 +53,9 @@ async function createRef(gh: GitHub, git: string, branch: string, sha: string) {
   try {
     await gh.request('POST', `${git}/refs`, { ref: `refs/heads/${branch}`, sha })
   } catch (e) {
-    if (e instanceof ApiError && e.status === 422 && e.message === 'Reference already exists') {
-      throw new BranchExistsError(e.message)
+    if (e instanceof ApiError && e.status === 422) {
+      if (e.message === 'Reference already exists') throw new BranchExistsError(e.message)
+      throw new BranchRejectedError(e.message)
     }
     throw e
   }

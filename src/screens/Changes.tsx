@@ -19,6 +19,7 @@ const MAX_UNFOLDED = 200
 const MAX_ROWS = 1000
 
 const NAME_TAKEN = '이미 있는 브랜치예요. 다른 이름을 써 주세요'
+const NAME_REFUSED = '깃허브가 이 브랜치 이름을 받지 않았어요. 다른 이름을 써 주세요'
 const MAYBE_LANDED =
   '조금 전 커밋이 이미 올라갔을 수 있어요. 깃허브에서 확인하거나 새 브랜치 이름으로 커밋해 주세요'
 
@@ -139,14 +140,14 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     try {
       next = await commitDrafts(gh, workspace, drafts, text, isNew ? { kind: 'new', branch } : { kind: 'current' })
     } catch (e) {
-      return explain(e, branch)
+      return explain(e, branch, isNew)
     }
     // 깃허브는 256자가 넘는 PR 제목을 거절한다
     await settle({ drafts, next, title: text.split('\n', 1)[0].trim().slice(0, 256) })
   }
 
   /** 올리지 못한 까닭을 알린다 */
-  function explain(e: unknown, branch: string) {
+  function explain(e: unknown, branch: string, isNew: boolean) {
     if (e instanceof AuthError) return onAuthError()
     const maybeLanded = unconfirmed.current.has(branch)
     if (e instanceof BranchExistsError) {
@@ -157,6 +158,8 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       return fail(maybeLanded ? MAYBE_LANDED : '그사이 브랜치가 바뀌었어요. 새 브랜치에 커밋해 주세요')
     }
     if (e instanceof BranchRejectedError) {
+      // 회사 규칙에 걸렸거나, 이미 있는 phone 브랜치 때문에 phone/…을 만들 수 없는 이름이다
+      if (isNew) return finish({ kind: 'bad-name', text: NAME_REFUSED })
       setPicked('new')
       return fail('이 브랜치에는 바로 커밋할 수 없어요. 새 브랜치에 커밋해 주세요')
     }
