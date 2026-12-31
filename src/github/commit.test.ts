@@ -6,6 +6,7 @@ import {
   ConflictError,
   commitDrafts,
   createPullRequest,
+  isOnBranch,
   suggestBranch,
 } from './commit'
 
@@ -115,6 +116,32 @@ describe('commitDrafts', () => {
       body: { sha: 'newcommit', force: false },
     })
     expect(next.branch).toBe('main')
+  })
+
+  it('이름에 /가 있는 현재 브랜치도 그 이름 그대로 옮긴다', async () => {
+    const { gh, calls } = fakeGitHub()
+    await commitDrafts(gh, { ...ws, branch: 'phone/x' }, two, 'm', toCurrent)
+    expect(steps(calls).at(-1)).toBe('PATCH /git/refs/heads/phone/x')
+  })
+
+  it.each([toNew, toCurrent])('마지막 요청 바로 앞에서, 돌려줄 작업 공간을 beforeRef에 주고 기다린다 ($kind)', async (target) => {
+    const { gh, calls } = fakeGitHub()
+    let told: SavedWorkspace | undefined
+    const next = await commitDrafts(gh, ws, two, 'm', target, async (next) => {
+      expect(steps(calls).at(-1)).toBe('POST /git/commits')
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(calls).toHaveLength(4)
+      told = next
+    })
+    expect(calls).toHaveLength(5)
+    expect(told).toEqual(next)
+  })
+
+  it('커밋을 만들지 못했으면 beforeRef를 부르지 않는다', async () => {
+    const { gh } = fakeGitHub(failOn('POST', '/git/commits', new NetworkError('네트워크')))
+    const beforeRef = vi.fn(async () => {})
+    await expect(commitDrafts(gh, ws, two, 'm', toNew, beforeRef)).rejects.toThrow('네트워크')
+    expect(beforeRef).not.toHaveBeenCalled()
   })
 
   it('현재 브랜치가 앞서 나갔으면 ConflictError', async () => {
@@ -236,6 +263,58 @@ describe('commitDrafts', () => {
     const { gh } = fakeGitHub()
     expect((await commitDrafts(gh, { ...ws, ...from }, two, 'm', target)).base).toBe(base)
   })
+})
+
+describe('isOnBranch', () => {
+  const REF = 'GET /repos/me/app/git/ref/heads/phone/x'
+  const COMPARE = 'GET /repos/me/app/compare/mine...head?per_page=1'
+
+  /** phone/x의 지금 커밋이 head다. 오류를 주면 그 요청이 실패한다. compared는 두 커밋을 비교한 답이다 */
+  function check(head: string | Error, compared?: string | Error) {
+    const paths: string[] = []
+    const gh = {
+      async request(method: string, path: string) {
+        paths.push(`${method} ${path}`)
+        const answer = path.includes('/git/ref/') ? head : compared
+        if (answer instanceof Error) throw answer
+        return path.includes('/git/ref/') ? { object: { sha: answer } } : { status: answer }
+      },
+    } as GitHub
+    return { paths, result: isOnBranch(gh, 'me/app', 'phone/x', 'mine') }
+  }
+
+  it('브랜치의 지금 커밋이면 비교하지 않아도 안다', async () => {
+    const { paths, result } = check('mine')
+    expect(await result).toBe(true)
+    expect(paths).toEqual([REF])
+  })
+
+  it('브랜치가 없으면 들어 있지 않다', async () => {
+    const { paths, result } = check(new ApiError(404, 'Not Found'))
+    expect(await result).toBe(false)
+    expect(paths).toEqual([REF])
+  })
+
+  it.each([
+    ['남이 그 위에 더 올렸으면', 'ahead', true],
+    ['같은 커밋이면', 'identical', true],
+    ['그 커밋보다 뒤처졌으면', 'behind', false],
+    ['다른 커밋이 올라갔을 뿐이면', 'diverged', false],
+    ['깃허브가 그 커밋을 모르면', new ApiError(404, 'Not Found'), false],
+  ])('%s: %s', async (_, compared, expected) => {
+    const { paths, result } = check('head', compared)
+    expect(await result).toBe(expected)
+    expect(paths).toEqual([REF, COMPARE])
+  })
+
+  // 없다고 하면 같은 변경을 또 올리게 된다
+  it.each([new NetworkError('네트워크'), new AuthError('토큰'), new ApiError(500, ''), new ApiError(403, '')])(
+    '확인하지 못했으면 없다고 하지 않는다 (%#)',
+    async (error) => {
+      await expect(check(error).result).rejects.toBe(error)
+      await expect(check('head', error).result).rejects.toBe(error)
+    },
+  )
 })
 
 describe('createPullRequest', () => {

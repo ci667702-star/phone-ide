@@ -13,6 +13,8 @@ export interface FakeGitHub extends GitHub {
   protectBranch(repo: string, branch: string): void
   /** null로 되돌릴 때까지 모든 요청이 이 오류로 실패한다 */
   failWith(error: Error | null): void
+  /** 다음에 브랜치를 만들거나 옮기는 요청은 그대로 반영되지만, 답 대신 이 오류가 온다. 한 번뿐이다 */
+  loseNextAnswer(error: Error): void
 }
 
 interface FakeRepo {
@@ -39,6 +41,7 @@ export function createFakeGitHub(initial: Record<string, Record<string, FakeFile
   const trees = new Map<string, Pick<Tree, 'entries' | 'blocked'>>()
   const commits = new Map<string, { tree: string; parents: string[] }>()
   let failure: Error | null = null
+  let lostAnswer: Error | null = null
   let serial = 0
 
   function add<T>(objects: Map<string, T>, kind: string, object: T): string {
@@ -76,11 +79,33 @@ export function createFakeGitHub(initial: Record<string, Record<string, FakeFile
     return sha === ancestor || lookUp(commits, sha).parents.some((parent) => descends(parent, ancestor))
   }
 
-  /** 커밋과 PR을 만드는 요청. 거절하는 때와 문구는 깃허브를 따른다 */
-  function write(method: string, path: string, body: any): unknown {
+  /** head가 base에서 얼마나 떨어져 있는지. 깃허브의 compare가 주는 말이다 */
+  function compare(base: string, head: string) {
+    if (base === head) return 'identical'
+    if (descends(head, base)) return 'ahead'
+    return descends(base, head) ? 'behind' : 'diverged'
+  }
+
+  /** 커밋이 브랜치에 들어 있는지 확인하는 요청. 없으면 깃허브처럼 404다 */
+  function read({ heads }: FakeRepo, action: string): unknown {
+    const [, branch] = /^git\/ref\/heads\/(.+)$/.exec(action) ?? []
+    if (branch) {
+      const sha = heads.get(decodeURIComponent(branch))
+      if (!sha) throw new ApiError(404, 'Not Found')
+      return { ref: `refs/heads/${decodeURIComponent(branch)}`, object: { sha } }
+    }
+    const [, base, head] = /^compare\/(.+?)\.\.\.(.+?)(?:\?per_page=\d+)?$/.exec(action) ?? []
+    if (!base) throw new Error('가짜 깃허브가 모르는 요청이다')
+    if (!commits.has(base) || !commits.has(head)) throw new ApiError(404, 'Not Found')
+    return { status: compare(base, head) }
+  }
+
+  /** 커밋과 PR에 쓰는 요청. 거절하는 때와 문구는 깃허브를 따른다 */
+  function answer(method: string, path: string, body: any): unknown {
     const [, name, action] = /^\/repos\/([^/]+\/[^/]+)\/(.+)$/.exec(path) ?? []
     if (!action) throw new Error('가짜 깃허브가 모르는 요청이다')
     const repo = repoOf(name)
+    if (method === 'GET') return read(repo, action)
 
     switch (`${method} ${action}`) {
       case 'POST git/blobs': {
@@ -147,7 +172,18 @@ export function createFakeGitHub(initial: Record<string, Record<string, FakeFile
       failure = error
     },
 
-    request: <T>(method: string, path: string, body?: unknown) => reply(() => write(method, path, body) as T),
+    loseNextAnswer(error) {
+      lostAnswer = error
+    },
+
+    request: <T>(method: string, path: string, body?: unknown) =>
+      reply(() => {
+        const answered = answer(method, path, body) as T
+        if (!lostAnswer || method === 'GET' || !path.includes('/git/refs')) return answered
+        const error = lostAnswer
+        lostAnswer = null
+        throw error
+      }),
 
     listRepos: () =>
       reply(() =>

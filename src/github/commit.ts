@@ -8,12 +8,14 @@ export class ConflictError extends Error {} // 현재 브랜치가 앞서 나감
 export class BranchRejectedError extends Error {} // 보호됐거나 지워진 브랜치거나, 깃허브가 받지 않는 새 이름
 export class BranchExistsError extends Error {}
 
+/** beforeRef는 브랜치를 만들거나 옮기는 마지막 요청 바로 앞에서 기다린다. 그 요청의 답을 잃으면 올라갔는지 알 수 없다 */
 export async function commitDrafts(
   gh: GitHub,
   ws: SavedWorkspace,
   drafts: Draft[],
   message: string,
   target: Target,
+  beforeRef?: (next: SavedWorkspace) => Promise<void>,
 ): Promise<SavedWorkspace> {
   const git = `/repos/${ws.repo}/git`
   const post = (path: string, body: unknown) => gh.request<{ sha: string }>('POST', `${git}/${path}`, body)
@@ -33,11 +35,8 @@ export async function commitDrafts(
   const commit = await post('commits', { message, tree: tree.sha, parents: [ws.tree.headSha] })
 
   const branch = target.kind === 'new' ? target.branch : ws.branch
-  if (target.kind === 'new') await createRef(gh, git, branch, commit.sha)
-  else await updateRef(gh, git, branch, commit.sha)
-
   const entries = new Map([...ws.tree.entries, ...files].map((e) => [e.path, e]))
-  return {
+  const next: SavedWorkspace = {
     ...ws,
     branch,
     // 앱이 만든 브랜치는 그때쯤 합쳐지고 지워졌을 수 있어, 거기서 또 만든 브랜치는 처음 갈라져 나온 곳을 이어받는다
@@ -48,6 +47,25 @@ export async function commitDrafts(
       treeSha: tree.sha,
       entries: [...entries.values()].sort((a, b) => (a.path < b.path ? -1 : 1)),
     },
+  }
+  await beforeRef?.(next)
+  if (target.kind === 'new') await createRef(gh, git, branch, commit.sha)
+  else await updateRef(gh, git, branch, commit.sha)
+  return next
+}
+
+/** 그 커밋이 브랜치에 들어 있는지. 그 위에 남이 더 올렸어도 true다 */
+export async function isOnBranch(gh: GitHub, repo: string, branch: string, sha: string): Promise<boolean> {
+  try {
+    const ref = await gh.request<{ object: { sha: string } }>('GET', `/repos/${repo}/git/ref/${refPath(branch)}`)
+    const head = ref.object.sha
+    if (head === sha) return true
+    const { status } = await gh.request<{ status: string }>('GET', `/repos/${repo}/compare/${sha}...${head}?per_page=1`)
+    return status === 'ahead' || status === 'identical'
+  } catch (e) {
+    // 브랜치가 없거나, 깃허브가 그 커밋을 모른다
+    if (e instanceof ApiError && e.status === 404) return false
+    throw e
   }
 }
 
