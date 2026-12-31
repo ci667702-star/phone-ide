@@ -10,7 +10,7 @@ import { useCommit } from './useCommit'
 /** 늘 A.java 하나를 고친 채로 있는 세션 */
 function sessionOn(workspace: SavedWorkspace) {
   let current = workspace
-  return {
+  const session: Partial<DraftSession> = {
     workspace: () => current,
     async drafts() {
       const { repo, branch } = current
@@ -18,8 +18,13 @@ function sessionOn(workspace: SavedWorkspace) {
     },
     async settle(_committed, next) {
       current = next
+      return []
     },
-  } as DraftSession
+    remember: async () => {},
+    sent: async () => null,
+    forget: async () => {},
+  }
+  return session as DraftSession
 }
 
 test.each(['PR 링크를', 'PR을 거절당한 것을'])(

@@ -1,5 +1,5 @@
 // 다른 탭에 편집을 넘긴 페이지는 폰에 아무것도 쓰지 않는다. 멈추면 풀 수 없으므로 페이지마다 모듈을 새로 읽는다
-import type { Draft, SavedWorkspace } from './db'
+import type { Draft, SavedWorkspace, SentCommit } from './db'
 
 async function openPage() {
   vi.resetModules()
@@ -14,6 +14,7 @@ const workspace: SavedWorkspace = {
   defaultBranch: 'main',
   tree: { headSha: 'c1', treeSha: 't1', entries: [], blocked: [], truncated: false },
 }
+const sent: SentCommit = { drafts: [draft], next: { ...workspace, branch: 'phone/x' }, message: '고침', isNew: true }
 
 /** 앱을 거치지 않고 읽은, 폰에 있는 모든 것 */
 async function everythingStored() {
@@ -38,6 +39,9 @@ const writes: [string, (page: Page) => unknown][] = [
   ['원래 내용으로 돌아온 자동 저장', (page) => page.putDraft({ ...draft, text: 'old' })],
   ['되돌리기', (page) => page.deleteDraft('me/a', 'main', 'A.java')],
   ['커밋 정리', (page) => page.settleCommit([draft], { ...workspace, branch: 'phone/x' })],
+  ['보낸 커밋', (page) => page.putSent(workspace, { ...sent, message: '옛 탭에서 보냄' })],
+  ['거절당한 커밋 잊기', (page) => page.deleteSent(workspace)],
+  ['지워진 브랜치 잊기', (page) => page.forgetBranches('me/a', ['main'])],
   ['마지막에 연 파일', (page) => page.rememberOpenFile('me/a', 'B.java')],
   ['적던 커밋 메시지', (page) => page.rememberMessage('me/a', '옛 메시지에 이어서')],
   ['보낸 커밋 메시지 지우기', (page) => page.rememberMessage('me/a', '')],
@@ -46,8 +50,10 @@ const writes: [string, (page: Page) => unknown][] = [
 test.each(writes)('멈춘 뒤에는 쓰지 않는다: %s', async (_, write) => {
   const page = await openPage()
   await page.setToken('t1')
+  await page.saveWorkspace({ ...workspace, branch: 'gone' })
   await page.saveWorkspace(workspace)
   await page.putDraft(draft)
+  await page.putSent(workspace, sent)
   page.rememberOpenFile('me/a', 'A.java')
   page.rememberMessage('me/a', '새 탭에서 적던 메시지')
   const before = await everythingStored()

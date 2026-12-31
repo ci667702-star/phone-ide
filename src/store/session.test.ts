@@ -6,6 +6,7 @@ import {
   saveWorkspace,
   type Draft,
   type SavedWorkspace,
+  type SentCommit,
 } from './db'
 import { createDraftSession } from './session'
 
@@ -238,6 +239,78 @@ test('정리가 끝나기 전에는 열 수 있고, 정리가 기준 내용을 �
   await settled
   await s.save('A.java', 'b')
   expect(await listDrafts('me/app', 'phone/x')).toEqual([])
+})
+
+describe('보낸 커밋', () => {
+  const sent: SentCommit = { drafts: [d], next, message: '고침', isNew: true }
+
+  test('적어 두면 이 브랜치를 다시 열었을 때 나온다. 다른 브랜치에서는 나오지 않는다', async () => {
+    const s = start()
+    expect(await s.sent()).toBeNull()
+    await s.save('A.java', 'b')
+    await s.remember(sent)
+    expect(await createDraftSession(main).sent()).toEqual(sent)
+    expect(await createDraftSession({ ...main, branch: 'dev' }).sent()).toBeNull()
+  })
+
+  test('적기, 읽기, 잊기, 정리는 부른 순서대로 실행된다', async () => {
+    const s = start()
+    const [, first, , second] = await Promise.all([s.remember(sent), s.sent(), s.forget(), s.sent()])
+    expect([first, second]).toEqual([sent, null])
+    await Promise.all([s.remember(sent), s.settle([d], next)])
+    expect(await createDraftSession(main).sent()).toBeNull()
+  })
+
+  test('적지 못하면 거절되고, 그 뒤의 저장은 된다', async () => {
+    const s = start()
+    await expect(s.remember({ ...sent, next: broken })).rejects.toThrow()
+    await s.save('A.java', 'b')
+    expect(await s.sent()).toBeNull()
+    expect(await listDrafts('me/app', 'main')).toEqual([d])
+  })
+
+  test('나중에 찾아 정리하면 손으로 되돌린 파일을 닫으라고 알려준다. 그 틈에 친 글은 커밋한 내용을 기준으로 저장된다', async () => {
+    const s = start()
+    expect(await s.settle([d], next, true)).toEqual(['A.java'])
+    expect(s.workspace()).toEqual(next)
+    await s.save('A.java', 'a와 더 친 글')
+    expect(await listDrafts('me/app', 'phone/x')).toEqual([
+      { ...d, branch: 'phone/x', baseText: 'b', text: 'a와 더 친 글' },
+    ])
+  })
+
+  test('지금 하던 커밋을 정리할 때는 닫을 파일이 없다', async () => {
+    expect(await start().settle([d], next)).toEqual([])
+  })
+
+  test('그 브랜치에 따로 쓴 글이 있으면 이 브랜치에 남는다. 열어 둔 파일도 이 브랜치의 내용이 기준이다', async () => {
+    const own = { ...d, branch: 'phone/x', text: '따로 쓴 글' }
+    await putDraft(own)
+    const s = start()
+    await s.save('A.java', 'b')
+    expect(await s.settle([d], next, true)).toEqual(['A.java'])
+    expect(s.workspace()).toBe(main)
+    expect(await listDrafts('me/app', 'main')).toEqual([])
+
+    await s.save('A.java', 'b와 더 친 글')
+    expect(await listDrafts('me/app', 'main')).toEqual([{ ...d, text: 'b와 더 친 글' }])
+    expect(await listDrafts('me/app', 'phone/x')).toEqual([own])
+  })
+
+  test('그사이 이 브랜치를 깃허브에서 새로 읽었으면 정리할 초안이 없다. 기록만 지우고 새로 읽은 커밋에 남는다', async () => {
+    await start().remember(sent)
+    const newer: SavedWorkspace = { ...main, tree: { ...main.tree, headSha: 'c5', treeSha: 't5' } }
+    const s = createDraftSession(newer)
+    expect(await s.sent()).toEqual({ ...sent, drafts: [] })
+
+    s.open({ ...file, baseText: 'a5' }, newer)
+    await s.save('A.java', '새로 쓴 글')
+    expect(await s.settle([], next, true)).toEqual([])
+    expect(s.workspace()).toBe(newer)
+    expect(await getLastWorkspace()).toEqual(newer)
+    expect(await listDrafts('me/app', 'main')).toEqual([{ ...d, baseText: 'a5', text: '새로 쓴 글' }])
+    expect(await s.sent()).toBeNull()
+  })
 })
 
 test('drafts는 기다리지 않은 저장까지 담는다', async () => {

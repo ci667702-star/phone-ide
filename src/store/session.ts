@@ -1,12 +1,16 @@
 import {
   deleteDraft,
+  deleteSent,
+  getSent,
   getWorkspace,
   listDrafts,
   putDraft,
+  putSent,
   saveWorkspace,
   settleCommit,
   type Draft,
   type SavedWorkspace,
+  type SentCommit,
 } from './db'
 
 type OpenedFile = { path: string; mode: string; baseText: string | null }
@@ -17,7 +21,13 @@ export interface DraftSession {
   drafts(): Promise<Draft[]>
   save(path: string, text: string): Promise<void>
   discard(path: string): Promise<void>
-  settle(committed: Draft[], next: SavedWorkspace): Promise<void>
+  /** 올라간 커밋을 폰에 정리한다. 편집기에 열려 있으면 닫아야 하는 파일을 돌려준다. foundLater는 sent()로 찾은 커밋이다 */
+  settle(committed: Draft[], next: SavedWorkspace, foundLater?: boolean): Promise<string[]>
+  /** 브랜치에 올리기 직전에 적어 둔다 */
+  remember(sent: SentCommit): Promise<void>
+  /** 답을 받지 못한 커밋. 그 뒤에 이 브랜치를 새로 읽어 정리할 초안이 없으면 drafts가 비어 있다 */
+  sent(): Promise<SentCommit | null>
+  forget(): Promise<void>
 }
 
 /** 만들자마자 작업 공간을 폰에 적으므로, 정말로 여는 작업 공간에만 만든다 */
@@ -86,15 +96,25 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
       })
     },
 
-    settle(committed, next) {
+    settle(committed, next, foundLater) {
       return enqueue(async () => {
-        await settleCommit(committed, next)
+        if (committed.length === 0) {
+          await deleteSent(current)
+          return []
+        }
+        const { moved, outdated } = await settleCommit(committed, next, foundLater)
+        if (!moved) return outdated
         current = next
         for (const { path, text } of committed) {
           const file = files.get(path)
           if (file) file.baseText = text
         }
+        return outdated
       })
     },
+
+    remember: (sent) => enqueue(() => putSent(current, sent)),
+    sent: () => enqueue(() => getSent(current)),
+    forget: () => enqueue(() => deleteSent(current)),
   }
 }
