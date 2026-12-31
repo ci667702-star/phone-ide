@@ -14,7 +14,7 @@ import { trailingCR } from './trailingCR'
 // 색은 CSS가 입힌다
 const structure = EditorView.theme({
   '&': { height: '100%', fontSize: '16px' }, // 16px보다 작으면 아이폰이 화면을 확대한다
-  '.cm-scroller': { overflow: 'auto', fontFamily: 'monospace' },
+  '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-code)', lineHeight: '1.5' },
 })
 
 function languageFor(path: string): Extension {

@@ -222,7 +222,7 @@ function Demo() {
             alignItems: 'center',
             gap: 8,
             margin: 0,
-            padding: '0 8px 0 16px',
+            padding: '0 4px 0 16px',
             background: 'var(--paper)',
             color: 'var(--soft)',
             borderBottom: '1px solid var(--line)',

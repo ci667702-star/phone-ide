@@ -103,7 +103,10 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
             ✕
           </button>
         )}
-        <h1>{picked ? picked.repo.fullName : '레포 고르기'}</h1>
+        <div className="repo-picker-title">
+          <h1>{picked ? picked.repo.fullName : '레포 고르기'}</h1>
+          {picked && <p>브랜치를 골라 주세요</p>}
+        </div>
         {picked ? (
           <button type="button" onClick={backToRepos}>
             다른 레포 고르기
@@ -118,18 +121,15 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
       {failure && <Notice text={failure.text} onRetry={failure.retry} />}
       {busy && <p role="status">불러오는 중이에요</p>}
       {picked ? (
-        <>
-          <p>브랜치를 골라 주세요</p>
-          <ul className="branches">
-            {picked.branches.map((branch) => (
-              <li key={branch}>
-                <button type="button" onClick={() => void attempt((isStale) => open(picked.repo, branch, isStale))}>
-                  {branch}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
+        <ul className="branches">
+          {picked.branches.map((branch) => (
+            <li key={branch}>
+              <button type="button" onClick={() => void attempt((isStale) => open(picked.repo, branch, isStale))}>
+                {branch}
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : repos?.length === 0 ? (
         <p>토큰으로 열 수 있는 레포가 없어요. 토큰을 만들 때 레포를 골랐는지 확인해 주세요</p>
       ) : (

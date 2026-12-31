@@ -79,7 +79,7 @@ export function Connect({ makeGitHub, expired, onConnected, onClose }: ConnectPr
             {error !== null && (
               <Notice text={errorText(error)} onRetry={error instanceof AuthError ? undefined : () => void connect()} />
             )}
-            <button type="submit" disabled={checking}>
+            <button type="submit" className="primary" disabled={checking}>
               연결하기
             </button>
             {checking && <p role="status">확인하는 중이에요</p>}

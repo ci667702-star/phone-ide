@@ -133,7 +133,9 @@ function NewFileForm({ openPath, onCreate }: Pick<FileListProps, 'openPath' | 'o
           {error}
         </p>
       )}
-      <button type="submit">만들기</button>
+      <button type="submit" className="primary">
+        만들기
+      </button>
     </form>
   )
 }
