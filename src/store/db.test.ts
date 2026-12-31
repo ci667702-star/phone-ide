@@ -103,6 +103,13 @@ test('커밋한 초안은 지워진다', async () => {
   expect(await getLastWorkspace()).toEqual(next)
 })
 
+test('새로 만든 브랜치와 이름이 같은 옛 작업 공간이 폰에 있으면 바꾼다', async () => {
+  await saveWorkspace({ ...next, tree: { ...next.tree, headSha: 'c0', treeSha: 't0' } })
+  await putDraft(d)
+  expect(await settleCommit([d], next)).toEqual({ moved: true, outdated: [] })
+  expect(await getWorkspace('me/app', 'phone/x')).toEqual(next)
+})
+
 test('커밋 중에 더 쓴 내용은 새 브랜치로 옮겨진다', async () => {
   await putDraft({ ...d, text: 'bc' })
   await settleCommit([d], next)
@@ -237,6 +244,14 @@ describe('나중에 찾은 커밋을 정리하면', () => {
     expect(await getLastWorkspace()).toEqual(next)
   })
 
+  test('지금 브랜치에 올라간 커밋이면, 폰도 그 커밋으로 옮긴다', async () => {
+    await saveWorkspace(main)
+    await putDraft({ ...d, text: 'bc' })
+    expect(await settleCommit([d], same, true)).toEqual({ moved: true, outdated: [] })
+    expect(await getLastWorkspace()).toEqual(same)
+    expect(await listDrafts('me/app', 'main')).toEqual([{ ...d, baseText: 'b', text: 'bc' }])
+  })
+
   test('그 브랜치에 따로 쓴 글이 있으면 옮기지 않는다. 올라간 그대로인 초안만 지운다', async () => {
     const theirs = { ...next, tree: { ...next.tree, headSha: 'c3', treeSha: 't3' } }
     const own = { ...d, branch: 'phone/x', baseText: 'x', text: '따로 쓴 글' }
@@ -273,6 +288,22 @@ describe('나중에 찾은 커밋을 정리하면', () => {
     expect(await listDrafts('me/app', 'main')).toEqual([rewritten, { ...more, text: 'bc' }])
     expect(await listDrafts('me/app', 'phone/x')).toEqual([])
     expect(await getLastWorkspace()).toEqual(main)
+    expect(await getSent(main)).toBeNull()
+  })
+
+  test.each([
+    ['다른 커밋이면 옮기지 않는다. 그쪽이 더 새것이다', 'c3', false],
+    ['바로 이 커밋이면 옮긴다', 'c2', true],
+  ])('폰이 아는 그 브랜치의 커밋이 %s', async (_, headSha, moved) => {
+    const known = { ...next, tree: { ...next.tree, headSha } }
+    await saveWorkspace(known)
+    await saveWorkspace(main)
+    await putDraft(d)
+    await putSent(main, sentCommit)
+    expect(await settleCommit([d], next, true)).toEqual({ moved, outdated: moved ? [] : ['A.java'] })
+    expect(await getWorkspace('me/app', 'phone/x')).toEqual(known)
+    expect(await getLastWorkspace()).toEqual(moved ? next : main)
+    expect(await listDrafts('me/app', 'main')).toEqual([])
     expect(await getSent(main)).toBeNull()
   })
 

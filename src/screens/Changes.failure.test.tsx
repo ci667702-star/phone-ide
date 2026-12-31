@@ -367,7 +367,7 @@ describe('답을 받지 못한 커밋', () => {
     expect(button('PR 만들기') !== null).toBe(branch !== 'main')
     expect(sent('POST git/commits')).toHaveLength(1)
     await expectOneCommit(branch)
-    expect((await getLastWorkspace())?.branch).toBe(branch)
+    expect(await getLastWorkspace()).toMatchObject({ branch, tree: await gh.loadTree('me/apco', branch) })
     expect(await record()).toBeNull()
   })
 
@@ -781,6 +781,39 @@ describe('답을 받지 못한 커밋', () => {
     await committedTo('feat/a')
     expect(sent('POST git/commits')).toHaveLength(1)
     expect(await drafts('main')).toEqual([])
+  })
+
+  /** 레포 바꾸기로 이 레포의 다른 브랜치를 연다 */
+  async function openBranch(name: RegExp) {
+    if (!listIsOpen()) await tap('파일 목록')
+    await tap('레포 바꾸기')
+    await tap(/^me\/apco/)
+    await tap(name)
+    await findButton('레포 바꾸기')
+  }
+
+  test('그 브랜치를 열어 이어서 커밋했으면, 돌아와 앞선 커밋을 찾아도 폰에 있는 새 커밋을 옛것으로 바꾸지 않는다', async () => {
+    await loseAnswer()
+    await closeChanges()
+    await openBranch(/feat\/a/)
+    await tap(/B\.java/)
+    type(await editorWith('class B {}\n'), '// 이어서\n')
+    leavePage()
+    await openChanges('변경 1')
+    await fill(message(), '이어서')
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    const newer = await getWorkspace('me/apco', 'feat/a')
+
+    await closeChanges()
+    await openBranch(/main/)
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(screen.getByText('고친 파일이 없어요')).toBeTruthy()
+    expect((await getLastWorkspace())?.branch).toBe('main')
+    expect(await getWorkspace('me/apco', 'feat/a')).toEqual(newer)
+    expect(sent('POST git/commits')).toHaveLength(2)
   })
 
   test('그 브랜치를 열어 따로 쓴 글이 있으면 지금 브랜치에 남는다. 결과와 PR은 보여준다', async () => {

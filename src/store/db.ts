@@ -242,18 +242,23 @@ export async function settleCommit(
   const { repo, branch } = committed[0]
   return transact(['drafts', 'workspaces', 'last', 'sent'], async (tx) => {
     const drafts = tx.objectStore('drafts')
+    const workspaces = tx.objectStore('workspaces')
     const stored = new Map((await drafts.getAll(draftsOf(repo, branch))).map((d) => [d.path, d]))
     const sent = new Map(committed.map((d) => [d.path, d]))
     await tx.objectStore('sent').delete([repo, branch])
 
+    const elsewhere = next.branch !== branch
     // 그 브랜치를 열어 따로 쓴 글이 있다. 옮기면 그 글을 덮거나 기준을 바꾼다
-    const isTaken = next.branch !== branch && (await drafts.count(draftsOf(repo, next.branch))) > 0
+    const isTaken = elsewhere && (await drafts.count(draftsOf(repo, next.branch))) > 0
+    // 폰이 그 브랜치의 다른 커밋을 안다. 거기서 이어 커밋했으면, 옛것으로 바꿀 때 그 변경이 폰에서 사라진다
+    const known = elsewhere ? await workspaces.get([repo, next.branch]) : undefined
+    const isSuperseded = known !== undefined && known.tree.headSha !== next.tree.headSha
     // 되돌린 뒤에 새로 쓴 글이 있다. 올라간 내용을 기준으로 삼으면 다음 커밋이 올라간 변경을 되돌린다
     const isRewritten = committed.some(({ path, id, text }) => {
       const now = stored.get(path)
       return now && now.id !== id && now.text !== text
     })
-    if (isTaken || (foundLater && isRewritten)) {
+    if (isTaken || (foundLater && (isSuperseded || isRewritten))) {
       // 올라간 그대로인 초안만 지운다
       const done = committed.filter(({ path, text }) => stored.get(path)?.text === text).map(({ path }) => path)
       for (const path of done) await drafts.delete([repo, branch, path])
@@ -277,7 +282,7 @@ export async function settleCommit(
       else await drafts.put({ ...d, branch: next.branch, baseText: d.text, text: d.baseText })
     }
 
-    await tx.objectStore('workspaces').put(next)
+    await workspaces.put(next)
     await tx.objectStore('last').put([next.repo, next.branch], ONLY)
     return { moved: true, outdated }
   })
