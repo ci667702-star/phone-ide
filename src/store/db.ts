@@ -15,6 +15,8 @@ export type Draft = {
   mode: string
   baseText: string | null // null = 새 파일
   text: string
+  /** 초안이 생길 때 붙는다. 되돌려서 지워진 뒤에 새로 쓰면 달라진다. 버전 1에서 쓴 초안에는 없다 */
+  id?: number
 }
 export type SavedWorkspace = {
   repo: string
@@ -229,7 +231,7 @@ export async function deleteSent({ repo, branch }: SavedWorkspace): Promise<void
 
 /**
  * 깃허브에 올라간 커밋의 초안과 기록을 지우고, 그 뒤에 더 고친 글과 함께 next로 옮긴다.
- * foundLater는 답을 받지 못했다가 나중에야 올라간 줄 안 커밋이다. 옮길 수 없어 이 브랜치에 남으면 moved가 false다.
+ * foundLater는 답을 받지 못했다가 나중에야 올라간 줄 안 커밋이다. 옮길 수 없어 지금 커밋에 남으면 moved가 false다.
  * outdated는 편집기에 열려 있으면 이제 틀린 내용이 보이는 파일이다
  */
 export async function settleCommit(
@@ -244,8 +246,15 @@ export async function settleCommit(
     const sent = new Map(committed.map((d) => [d.path, d]))
     await tx.objectStore('sent').delete([repo, branch])
 
-    if (next.branch !== branch && (await drafts.count(draftsOf(repo, next.branch))) > 0) {
-      // 그사이 그 브랜치를 열어 따로 쓴 글이 있다. 옮기면 그 글을 덮거나 기준을 바꾸므로, 올라간 그대로인 초안만 지운다
+    // 그 브랜치를 열어 따로 쓴 글이 있다. 옮기면 그 글을 덮거나 기준을 바꾼다
+    const isTaken = next.branch !== branch && (await drafts.count(draftsOf(repo, next.branch))) > 0
+    // 되돌린 뒤에 새로 쓴 글이 있다. 올라간 내용을 기준으로 삼으면 다음 커밋이 올라간 변경을 되돌린다
+    const isRewritten = committed.some(({ path, id, text }) => {
+      const now = stored.get(path)
+      return now && now.id !== id && now.text !== text
+    })
+    if (isTaken || (foundLater && isRewritten)) {
+      // 올라간 그대로인 초안만 지운다
       const done = committed.filter(({ path, text }) => stored.get(path)?.text === text).map(({ path }) => path)
       for (const path of done) await drafts.delete([repo, branch, path])
       return { moved: false, outdated: done }

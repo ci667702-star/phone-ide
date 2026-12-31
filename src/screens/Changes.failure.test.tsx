@@ -1,4 +1,5 @@
 // 커밋을 거절당했거나, 올라갔는지 모르는 채로 끝났을 때
+import type { EditorView } from '@codemirror/view'
 import { screen, waitFor } from '@testing-library/react'
 import { ApiError, AuthError, NetworkError } from '../github/client'
 import { getLastWorkspace, getSent, getWorkspace, listDrafts, putDraft } from '../store/db'
@@ -526,17 +527,17 @@ describe('답을 받지 못한 커밋', () => {
     await expectOneCommit('feat/a')
   })
 
+  const commitAgain = () => user.click(commitButton())
+  async function restartAndLook() {
+    restartApp()
+    await openChanges('커밋 결과')
+  }
+
   test.each([
-    ['다시 커밋하면', () => user.click(commitButton())],
-    [
-      '앱을 껐다 켜면',
-      async () => {
-        restartApp()
-        await openChanges('커밋 결과')
-      },
-    ],
+    ['다시 커밋하면', commitAgain],
+    ['앱을 껐다 켜면', restartAndLook],
   ])('%s, 그 뒤에 더 고친 글은 새 브랜치의 변경으로 남고, 손으로 되돌린 파일은 변경으로 돌아오지 않는다', async (_, find) => {
-    const view = await loseAnswer('feat/a', [editedA, editedB])
+    const view = await loseAnswer('feat/a', [{ ...editedA, id: 1 }, editedB])
     await discard('B.java')
     await waitFor(() => expect(changedNames()).toEqual(['A.java']))
     type(view, '// 더 고침')
@@ -551,6 +552,38 @@ describe('답을 받지 못한 커밋', () => {
     await closeChanges()
     await editorWith(`${editedA.text}// 더 고침`)
     expect(listIsOpen()).toBe(false)
+  })
+
+  /** 편집기의 글을 모두 바꾸고 저장한다 */
+  function rewrite(view: EditorView, text: string) {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
+    leavePage()
+  }
+
+  test.each<[branch: string, how: string, undo: (view: EditorView) => unknown, find: () => Promise<void>, next: string]>([
+    ['feat/a', '되돌리기를 누르고', () => discard('A.java'), commitAgain, 'main 브랜치에 커밋했어요'],
+    ['feat/a', '원래 글을 쳐 넣고', (view) => rewrite(view, 'class A {}\n'), restartAndLook, 'main 브랜치에 커밋했어요'],
+    ['main', '되돌리기를 누르고', () => discard('A.java'), restartAndLook, CONFLICT],
+    ['main', '원래 글을 쳐 넣고', (view) => rewrite(view, 'class A {}\n'), commitAgain, CONFLICT],
+  ])('%s에 올라간 파일에 %s 새로 쓴 글은 다음 커밋에서 올라간 변경을 되돌리지 않는다', async (branch, _, undo, find, next) => {
+    await undo(await loseAnswer(branch))
+    await screen.findByText('고친 파일이 없어요')
+    await closeChanges()
+    type(await editorWith('class A {}\n'), '// 새 일\n')
+    leavePage()
+    await openChanges('변경 1')
+    await fill(message(), '새 일')
+    await find()
+    await committedTo(branch)
+    expect(changedNames()).toEqual(['A.java'])
+    expect(await drafts('main')).toEqual([['class A {}\n', 'class A {}\n// 새 일\n']])
+    expect(await drafts('feat/a')).toEqual([])
+    expect((await getLastWorkspace())?.branch).toBe('main')
+
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await screen.findByText(next)
+    expect(await onGitHub(branch, A)).toEqual(text(editedA.text))
   })
 
   /** 답을 받지 못한 커밋의 A.java를 손으로 되돌리고 앱을 다시 켠다. 돌려받은 release를 부르면 확인이 끝난다 */
@@ -575,14 +608,16 @@ describe('답을 받지 못한 커밋', () => {
     await editorWith(editedA.text)
   })
 
-  test('확인하는 동안 거기에 새로 친 글이 있으면 닫지 않는다', async () => {
+  test('확인하는 동안 거기에 새로 친 글이 있으면 닫지 않고, 지금 브랜치에 남는다', async () => {
     const { view, release } = await checkAfterUndo()
     type(view, '// 새로 친 글')
     release()
     await findButton('커밋 결과')
     expect(await editorWith('class A {}\n// 새로 친 글')).toBe(view)
     expect(listIsOpen()).toBe(false)
-    expect(await drafts('feat/a')).toEqual([[editedA.text, 'class A {}\n// 새로 친 글']])
+    expect(await drafts('main')).toEqual([['class A {}\n', 'class A {}\n// 새로 친 글']])
+    expect(await drafts('feat/a')).toEqual([])
+    expect((await getLastWorkspace())?.branch).toBe('main')
   })
 
   test('정리하는 바로 그때 친 글은 저장하고 닫는다', async () => {

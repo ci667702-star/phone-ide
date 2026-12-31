@@ -196,7 +196,7 @@ describe('새 파일', () => {
     type(view, 'class New {}')
     leavePage()
     await waitFor(async () =>
-      expect(await listDrafts('me/apco', 'main')).toEqual([
+      expect(await listDrafts('me/apco', 'main')).toMatchObject([
         {
           repo: 'me/apco',
           branch: 'main',

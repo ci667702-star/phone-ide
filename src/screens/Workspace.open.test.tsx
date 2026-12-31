@@ -181,7 +181,7 @@ describe('파일 열기', () => {
     type(await openFile('gradlew', '#!/bin/sh\n'), 'exec java\n')
     leavePage()
     await unsynced()
-    expect(await listDrafts('me/apco', 'main')).toEqual([
+    expect(await listDrafts('me/apco', 'main')).toMatchObject([
       {
         repo: 'me/apco',
         branch: 'main',

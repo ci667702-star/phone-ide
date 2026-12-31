@@ -335,7 +335,7 @@ describe('되돌리기', () => {
     type(view, 'c\r\n')
     leavePage()
     await findButton('변경 1')
-    expect(await listDrafts('me/apco', 'main')).toEqual([
+    expect(await listDrafts('me/apco', 'main')).toMatchObject([
       { repo: 'me/apco', branch: 'main', path: 'a.bat', mode: '100644', baseText, text: 'a\r\nb\r\nc\r\n' },
     ])
 

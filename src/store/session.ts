@@ -38,6 +38,8 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
   // 마지막 작업 공간으로 적었는지
   let recorded = false
   const files = new Map<string, OpenedFile>()
+  // 폰에 있는 초안의 id. 저장하기 전에 폰에서 읽으면, 화면이 사라지는 중에는 저장이 늦는다
+  let ids = new Map<string, number | undefined>()
   let tail: Promise<unknown> = Promise.resolve()
 
   // 앞의 일이 끝난 뒤에 실행한다. 실패는 부른 쪽에만 알리고 줄은 계속 간다
@@ -72,7 +74,12 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
       return true
     },
 
-    drafts: () => enqueue(() => listDrafts(current.repo, current.branch)),
+    drafts: () =>
+      enqueue(async () => {
+        const drafts = await listDrafts(current.repo, current.branch)
+        ids = new Map(drafts.map(({ path, id }) => [path, id]))
+        return drafts
+      }),
 
     save(path, text) {
       return enqueue(async () => {
@@ -80,7 +87,10 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
         if (!file) throw new Error(`열지 않은 파일은 저장할 수 없습니다: ${path}`)
         if (!pinned && text !== file.baseText) await record()
         const { repo, branch } = current
-        await putDraft({ repo, branch, path, mode: file.mode, baseText: file.baseText, text })
+        const id = ids.has(path) ? ids.get(path) : Math.random()
+        await putDraft({ repo, branch, path, mode: file.mode, baseText: file.baseText, text, id })
+        if (text === file.baseText) ids.delete(path)
+        else ids.set(path, id)
         // 화면이 사라지는 중일 수 있으니 급한 초안부터 적고 나서 다시 적어 본다
         if (!recorded) void enqueue(record)
       })
@@ -90,6 +100,7 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
       const atCall = files.get(path)
       return enqueue(async () => {
         await deleteDraft(current.repo, current.branch, path)
+        ids.delete(path)
         // 버린 새 파일은 잊는다. 부른 뒤에 다시 연 파일은 남긴다
         const file = files.get(path)
         if (file === atCall && file?.baseText === null) files.delete(path)

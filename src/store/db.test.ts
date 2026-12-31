@@ -110,6 +110,14 @@ test('커밋 중에 더 쓴 내용은 새 브랜치로 옮겨진다', async () =
   expect(await listDrafts('me/app', 'phone/x')).toEqual([{ ...d, branch: 'phone/x', baseText: 'b', text: 'bc' }])
 })
 
+test('커밋 중에 되돌리고 새로 쓴 내용도 커밋한 내용이 기준이 된다', async () => {
+  await putDraft({ ...d, id: 2, text: 'bc' })
+  expect(await settleCommit([{ ...d, id: 1 }], next)).toEqual({ moved: true, outdated: [] })
+  expect(await listDrafts('me/app', 'phone/x')).toEqual([
+    { ...d, id: 2, branch: 'phone/x', baseText: 'b', text: 'bc' },
+  ])
+})
+
 test('커밋 중에 새로 고친 다른 파일은 그대로 새 브랜치로 옮겨진다', async () => {
   const other = { ...d, path: 'B.java', baseText: 'x', text: 'y' }
   const added = { ...d, path: 'C.java', baseText: null, text: '' }
@@ -247,6 +255,34 @@ describe('나중에 찾은 커밋을 정리하면', () => {
     expect(await listDrafts('me/app', 'main')).toEqual([{ ...more, text: 'bc' }, other])
     expect(await getLastWorkspace()).toEqual(main)
     expect(await getSent(main)).toBeNull()
+  })
+
+  test.each([
+    ['새 브랜치', next],
+    ['지금 브랜치', same],
+  ])('되돌린 뒤에 새로 쓴 글이 있으면 옮기지 않고, 그 글의 기준도 바꾸지 않는다: %s에 올라간 커밋', async (_, to) => {
+    const undone = { ...d, id: 1 }
+    const rewritten = { ...d, id: 2, text: '새로 쓴 글' }
+    const more = { ...d, id: 3, path: 'B.java' }
+    const done = { ...d, id: 4, path: 'C.java' }
+    await saveWorkspace(main)
+    for (const draft of [rewritten, { ...more, text: 'bc' }, done]) await putDraft(draft)
+    await putSent(main, sentCommit)
+
+    expect(await settleCommit([undone, more, done], to, true)).toEqual({ moved: false, outdated: ['C.java'] })
+    expect(await listDrafts('me/app', 'main')).toEqual([rewritten, { ...more, text: 'bc' }])
+    expect(await listDrafts('me/app', 'phone/x')).toEqual([])
+    expect(await getLastWorkspace()).toEqual(main)
+    expect(await getSent(main)).toBeNull()
+  })
+
+  test.each([
+    ['첫 버전에서 쓰던 초안을 되돌리고 새로 썼으면 옮기지 않는다', d, { ...d, id: 1, text: '새로 쓴 글' }, false],
+    ['첫 버전에서 쓰던 초안을 이어 썼으면 옮긴다', d, { ...d, text: 'bc' }, true],
+    ['되돌렸다가 올라간 그대로 다시 썼으면 옮긴다', { ...d, id: 1 }, { ...d, id: 2 }, true],
+  ])('%s', async (_, committed, now, moved) => {
+    await putDraft(now)
+    expect(await settleCommit([committed], next, true)).toEqual({ moved, outdated: [] })
   })
 })
 
