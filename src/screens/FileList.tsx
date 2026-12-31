@@ -24,7 +24,7 @@ interface FileListProps {
   drafts: Draft[]
   /** 열려 있는 파일. 없으면 목록을 닫을 수 없다 */
   openPath: string | null
-  /** 변경 화면이 위를 덮고 있다 */
+  /** 변경 화면이 위를 덮고 있거나, 되돌리는 중이라 쓸 수 없다 */
   covered: boolean
   /** 커밋이 올라가 정리될 때까지는 레포를 떠날 수 없다 */
   uploading: boolean

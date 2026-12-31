@@ -47,6 +47,8 @@ type Offer = {
   failure?: { text: string; canRetry: boolean }
 }
 
+type Job = 'commit' | 'pr' | 'undo'
+
 interface CommitOptions {
   gh: GitHub
   session: DraftSession
@@ -64,7 +66,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   const [picked, setPicked] = useState<'new' | 'current' | null>(null)
   const [typedName, setTypedName] = useState<string | null>(null)
   const [suggestedName, setSuggestedName] = useState('')
-  const [busy, setBusy] = useState<'commit' | 'pr' | null>(null)
+  const [busy, setBusy] = useState<Job | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [offer, setOffer] = useState<Offer | null>(null)
   const [unseen, setUnseen] = useState(false)
@@ -100,8 +102,8 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     setOffer((offer) => offer && { ...offer, failure: undefined })
   }
 
-  /** 깃허브에 쓰는 일은 한 번에 하나만 한다 */
-  async function run(job: 'commit' | 'pr', work: () => Promise<void>) {
+  /** 깃허브에 쓰는 일과 되돌리기는 한 번에 하나만 한다. 되돌리는 중에 커밋하면 버린 내용이 올라간다 */
+  async function run(job: Job, work: () => Promise<void>) {
     if (running.current) return
     running.current = true
     setBusy(job)
@@ -229,7 +231,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     },
     suggestName,
     busy,
-    /** 올리는 중이거나 올린 커밋이 정리되지 않아, 변경을 고치거나 레포를 떠나면 안 된다 */
+    /** 하던 일이 끝나지 않았거나 올린 커밋이 정리되지 않아, 변경을 고치거나 레포를 떠나면 안 된다 */
     locked: busy !== null || outcome?.kind === 'unsettled',
     outcome,
     offer,
@@ -240,6 +242,12 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     markSeen: () => setUnseen(false),
     commit: () => void commit(),
     openPullRequest: (offer: Offer) => void openPullRequest(offer),
+    /** work로 초안을 지운다. 지우지 못하면 거절된다 */
+    undo: (work: () => Promise<void>) =>
+      run('undo', () => {
+        forgetResults()
+        return work()
+      }),
   }
 }
 
@@ -247,13 +255,14 @@ type Commit = ReturnType<typeof useCommit>
 
 /** 변경 화면을 여는 버튼. 볼 것이 없으면 나오지 않는다 */
 export function ChangesButton({ count, commit, onClick }: { count: number; commit: Commit; onClick(): void }) {
+  const uploading = commit.busy === 'commit' || commit.busy === 'pr'
   const hasResult =
     commit.unseen || commit.outcome?.kind === 'unsettled' || (count === 0 && commit.awaitsPullRequest)
   // 깃허브에 없는 것이 있다는 주황은 고친 파일 수에만 쓴다
-  if (commit.busy || hasResult) {
+  if (uploading || hasResult) {
     return (
       <button type="button" className="changes-button" onClick={onClick}>
-        {commit.busy ? '올리는 중' : '커밋 결과'}
+        {uploading ? '올리는 중' : '커밋 결과'}
       </button>
     )
   }
@@ -377,7 +386,7 @@ function ChangedFile({ draft, rows, unfolded, locked, onToggle, onUndo }: Change
           <button type="button" className="danger" disabled={locked} onClick={undo}>
             되돌리기
           </button>
-          <button type="button" className="quiet" onClick={() => setAsking(false)}>
+          <button type="button" className="quiet" disabled={locked} onClick={() => setAsking(false)}>
             취소
           </button>
           {failure && <p role="alert">{failure}</p>}
@@ -473,7 +482,8 @@ function CommitForm({ branch, hasChanges, commit }: { branch: string; hasChanges
         커밋하기
       </button>
       <div role="status">
-        {busy && <p>{busy === 'commit' ? '올리는 중이에요' : 'PR을 만드는 중이에요'}</p>}
+        {busy === 'commit' && <p>올리는 중이에요</p>}
+        {busy === 'pr' && <p>PR을 만드는 중이에요</p>}
         {!busy && outcome?.kind === 'committed' && <p>{`${outcome.branch} 브랜치에 커밋했어요`}</p>}
       </div>
       {!busy && outcome?.kind === 'failed' && (

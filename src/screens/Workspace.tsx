@@ -1,5 +1,5 @@
 import type { EditorView } from '@codemirror/view'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createAutosave } from '../editor/autosave'
 import { Editor } from '../editor/Editor'
@@ -66,9 +66,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   const [saveFailed, setSaveFailed] = useState(false)
   const [changesOpen, setChangesOpen] = useState(false)
   const closeChanges = useBackToClose(changesOpen, () => setChangesOpen(false))
-  /** 아직 끝나지 않은 되돌리기. 지우지 못했으면 false가 된다 */
-  const undoing = useRef(new Set<Promise<boolean>>())
-  const commit = useCommit({ gh, session, flush: flushAfterUndo, onCommitted: refreshDrafts, onAuthError })
+  const commit = useCommit({ gh, session, flush, onCommitted: refreshDrafts, onAuthError })
 
   useEffect(() => {
     void refreshDrafts()
@@ -234,25 +232,8 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     }
   }
 
-  /** 되돌리기를 누르고 바로 커밋해도 버린 내용이 올라가지 않게, 다 지워진 뒤에 저장한다 */
-  async function flushAfterUndo(): Promise<boolean> {
-    const undone = await Promise.all(undoing.current)
-    return undone.every(Boolean) && flush()
-  }
-
-  function undo(path: string): Promise<void> {
-    const work = discard(path)
-    const done = work.then(
-      () => true,
-      () => false,
-    )
-    undoing.current.add(done)
-    void done.then(() => undoing.current.delete(done))
-    return work
-  }
-
   /** 초안을 지운다. 열려 있으면 편집기도 원래 내용으로 바꾸고, 새 파일이면 닫는다 */
-  async function discard(path: string) {
+  async function undo(path: string) {
     const draft = (await session.drafts()).find((d) => d.path === path)
     if (draft) {
       const discarded = session.discard(path)
@@ -266,8 +247,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       await discarded
       if (opened) {
         const original = draft.baseText === null ? null : makeOpenFile(path, draft.baseText, opened.editorKey + 1)
-        // 그사이 다른 파일을 열었으면 그대로 둔다
-        setFile((current) => (current === opened ? original : current))
+        setFile(original)
         if (!original) setListOpen(true)
         setSaveFailed(false)
       }
@@ -275,6 +255,8 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     await refreshDrafts()
   }
 
+  // 되돌리는 동안 버린 글을 다시 열거나 이어 쓰면, 그 글이 되살아나거나 새로 친 글자까지 버려진다
+  const covered = changesOpen || commit.busy === 'undo'
   const changesButton = <ChangesButton count={drafts.length} commit={commit} onClick={() => void openChanges()} />
   const loading = opening && <p role="status">불러오는 중이에요</p>
 
@@ -283,7 +265,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       {/* 목록이나 연결 화면에 가려지면 안 되므로 바깥에 둔다 */}
       {saveFailed && <Notice text="폰에 저장하지 못했어요. 이 화면을 닫지 마세요" onRetry={() => void flush()} />}
       <main className="workspace" hidden={hidden}>
-        <div className="open-file" inert={listOpen || changesOpen}>
+        <div className="open-file" inert={listOpen || covered}>
           <header className="topbar">
             <button type="button" aria-label="파일 목록" onClick={openList}>
               ☰
@@ -311,7 +293,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             workspace={session.workspace()}
             drafts={drafts}
             openPath={file?.path ?? null}
-            covered={changesOpen}
+            covered={covered}
             uploading={commit.locked}
             changesButton={changesButton}
             onPick={(path) => void openFile(path)}
@@ -333,7 +315,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             branch={session.workspace().branch}
             drafts={drafts}
             commit={commit}
-            onUndo={undo}
+            onUndo={(path) => commit.undo(() => undo(path))}
             onClose={closeChanges}
           />
         )}

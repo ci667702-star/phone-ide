@@ -116,6 +116,26 @@ function whileReading(act: () => void) {
   })
 }
 
+/** 돌려받은 함수를 부를 때까지 폰의 저장소를 붙들어, 초안을 읽고 쓰는 일이 모두 기다리게 한다 */
+async function stallDrafts(): Promise<() => void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open('phone-ide')
+    open.onsuccess = () => resolve(open.result)
+    open.onerror = () => reject(open.error)
+  })
+  const tx = db.transaction('drafts', 'readwrite')
+  tx.oncomplete = () => db.close()
+  let stalled = true
+  // 요청이 이어지는 동안에는 트랜잭션이 끝나지 않고, 뒤의 트랜잭션은 시작하지 못한다
+  const keepBusy = () => {
+    if (stalled) tx.objectStore('drafts').count().onsuccess = keepBusy
+  }
+  keepBusy()
+  const release = () => void (stalled = false)
+  onTestFinished(release)
+  return release
+}
+
 const changesScreen = () => screen.queryByRole('region', { name: /^변경/ })
 const changes = () => within(changesScreen()!)
 
@@ -543,21 +563,66 @@ describe('되돌리기', () => {
     expect(alerts()).toEqual([])
   })
 
-  test('폰이 느려 되돌리는 사이에 다른 파일을 열었으면 그 파일을 그대로 둔다', async () => {
+  test('되돌리는 동안에는 화면을 닫아도 편집기를 쓸 수 없다. 거기에 더 친 글자는 함께 버려진다', async () => {
     await openApp({ open: A, drafts: [editedA, editedB] })
-    await editorWith(editedA.text)
-    await tap('파일 목록')
-    await openChanges('변경 2')
-    // 되돌리려고 초안을 읽는 동안 화면을 닫고 목록에서 B를 눌렀다
-    whileReading(() => {
-      changes().getByRole('button', { name: '닫기' }).click()
-      within(screen.getByRole('region', { name: '파일 목록' })).getByRole('button', { name: /B\.java/ }).click()
-    })
+    const old = await editorWith(editedA.text)
+    await openChanges()
+    const release = await stallDrafts()
     await discard('A.java')
-    const view = await editorWith(editedB.text)
-    await settle()
-    expect(await editorWith(editedB.text)).toBe(view)
-    expect((await listDrafts('me/apco', 'main')).map((draft) => draft.path)).toEqual([B])
+    // 이미 시작한 일이라 취소할 수 없다
+    expect(change('A.java').getByRole<HTMLButtonElement>('button', { name: '취소' }).disabled).toBe(true)
+    // 그동안에도 폰의 뒤로 가기는 화면을 닫는다
+    history.back()
+    await waitFor(() => expect(changesScreen()).toBeNull())
+    expect(old.dom.closest('[inert]')).not.toBeNull()
+    expect(button('파일 목록')).toBeNull()
+    // 깃허브에 올리는 중은 아니다
+    expect(screen.queryByRole('button', { name: '올리는 중' })).toBeNull()
+
+    release()
+    await findButton('변경 1')
+    const view = await editorWith('class A {}\n')
+    expect(view.dom.closest('[inert]')).toBeNull()
+  })
+
+  test('되돌리는 동안에는 화면을 닫아도 목록을 쓸 수 없다. 버린 글이 다시 열리면 안 된다', async () => {
+    await openApp({ open: 'New.java', drafts: [{ path: 'New.java', baseText: null, text: 'class New {}' }, editedA] })
+    await editorWith('class New {}')
+    await tap('파일 목록')
+    await openChanges()
+    const release = await stallDrafts()
+    await discard('New.java')
+    await closeChanges()
+    expect(listIsOpen()).toBe(true)
+    expect(button(/New\.java/)).toBeNull()
+    expect(button(/A\.java/)).toBeNull()
+
+    release()
+    await tap(/A\.java/)
+    await editorWith(editedA.text)
+    expect(listIsOpen()).toBe(false)
+    expect((await listDrafts('me/apco', 'main')).map((draft) => draft.path)).toEqual([A])
+  })
+
+  test('화면을 닫은 뒤에 되돌리지 못했으면, 쓰던 글을 이어서 쓸 수 있다', async () => {
+    await openApp({ open: A, drafts: [editedA] })
+    const view = await editorWith(editedA.text)
+    await openChanges()
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(() => {
+      throw new DOMException('실패', 'UnknownError')
+    })
+    const release = await stallDrafts()
+    await discard('A.java')
+    await closeChanges()
+    expect(button('변경 1')).toBeNull()
+    release()
+    await findButton('변경 1')
+    expect(await editorWith(editedA.text)).toBe(view)
+    type(view, '// 이어서')
+    leavePage()
+    await waitFor(async () =>
+      expect((await listDrafts('me/apco', 'main')).map((draft) => draft.text)).toEqual([`${editedA.text}// 이어서`]),
+    )
   })
 
   test('열지 않은 파일을 되돌리면 열려 있는 편집기는 그대로다', async () => {
@@ -739,9 +804,17 @@ describe('커밋', () => {
   test('되돌리기를 누르고 바로 커밋해도 버린 내용은 올라가지 않는다', async () => {
     await readyToCommit({ drafts: [editedA, editedB] })
     await fill(newBranch(), 'feat/a')
-    // 폰이 느려, 되돌리려고 초안을 읽는 동안 커밋 버튼을 눌렀다
-    whileReading(() => commitButton().click())
+    // 폰이 느려 아직 지우지 못했다
+    const release = await stallDrafts()
     await discard('B.java')
+    expect(commitButton().disabled).toBe(true)
+    commitButton().click()
+    release()
+    await waitFor(() => expect(changedNames()).toEqual(['A.java']))
+    await settle()
+    expect(request).not.toHaveBeenCalled()
+
+    await user.click(commitButton())
     await committedTo('feat/a')
     expect(await onGitHub('feat/a', A)).toEqual(text(editedA.text))
     expect(await onGitHub('feat/a', B)).toEqual(text('class B {}\n'))
