@@ -1,5 +1,5 @@
 import type { EditorView } from '@codemirror/view'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createAutosave } from '../editor/autosave'
 import { Editor } from '../editor/Editor'
@@ -66,7 +66,9 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   const [saveFailed, setSaveFailed] = useState(false)
   const [changesOpen, setChangesOpen] = useState(false)
   const closeChanges = useBackToClose(changesOpen, () => setChangesOpen(false))
-  const commit = useCommit({ gh, session, flush, onCommitted: refreshDrafts, onAuthError })
+  /** 아직 끝나지 않은 되돌리기. 지우지 못했으면 false가 된다 */
+  const undoing = useRef(new Set<Promise<boolean>>())
+  const commit = useCommit({ gh, session, flush: flushAfterUndo, onCommitted: refreshDrafts, onAuthError })
 
   useEffect(() => {
     void refreshDrafts()
@@ -232,8 +234,25 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     }
   }
 
+  /** 되돌리기를 누르고 바로 커밋해도 버린 내용이 올라가지 않게, 다 지워진 뒤에 저장한다 */
+  async function flushAfterUndo(): Promise<boolean> {
+    const undone = await Promise.all(undoing.current)
+    return undone.every(Boolean) && flush()
+  }
+
+  function undo(path: string): Promise<void> {
+    const work = discard(path)
+    const done = work.then(
+      () => true,
+      () => false,
+    )
+    undoing.current.add(done)
+    void done.then(() => undoing.current.delete(done))
+    return work
+  }
+
   /** 초안을 지운다. 열려 있으면 편집기도 원래 내용으로 바꾸고, 새 파일이면 닫는다 */
-  async function undo(path: string) {
+  async function discard(path: string) {
     const draft = (await session.drafts()).find((d) => d.path === path)
     if (draft) {
       const discarded = session.discard(path)

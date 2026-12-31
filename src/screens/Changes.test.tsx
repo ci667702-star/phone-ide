@@ -736,6 +736,33 @@ describe('커밋', () => {
     expect(message().value).toBe('고침')
   })
 
+  test('되돌리기를 누르고 바로 커밋해도 버린 내용은 올라가지 않는다', async () => {
+    await readyToCommit({ drafts: [editedA, editedB] })
+    await fill(newBranch(), 'feat/a')
+    // 폰이 느려, 되돌리려고 초안을 읽는 동안 커밋 버튼을 눌렀다
+    whileReading(() => commitButton().click())
+    await discard('B.java')
+    await committedTo('feat/a')
+    expect(await onGitHub('feat/a', A)).toEqual(text(editedA.text))
+    expect(await onGitHub('feat/a', B)).toEqual(text('class B {}\n'))
+  })
+
+  test('되돌리지 못했으면 바로 누른 커밋은 보내지 않는다. 알린 뒤에 누르면 보낸다', async () => {
+    await readyToCommit({ drafts: [editedA, editedB] })
+    await fill(newBranch(), 'feat/a')
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(() => {
+      throw new DOMException('실패', 'UnknownError')
+    })
+    whileReading(() => commitButton().click())
+    await discard('B.java')
+    await waitFor(() => expect(change('B.java').getByRole('alert').textContent).toBe('문제가 생겼어요'))
+    await settle()
+    expect(request).not.toHaveBeenCalled()
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(await onGitHub('feat/a', B)).toEqual(text(editedB.text))
+  })
+
   test('두 번 눌러도 커밋은 하나다', async () => {
     await readyToCommit()
     await fill(newBranch(), 'feat/a')
@@ -1193,10 +1220,10 @@ describe('커밋', () => {
 describe('브랜치 이름', () => {
   test.each([
     ...['', 'a b', 'a\tb', 'a\u0001b', 'a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a\\b', 'a..b', 'a@{b', 'a//b'],
-    ...['/a', 'a/', 'a.', 'a/b.', 'a.lock', 'a.lock/b', '-a', '.a', 'a/.b'],
+    ...['/a', 'a/', 'a.', 'a/b.', 'a.lock', 'a.lock/b', '-a', '.a', 'a/.b', 'HEAD'],
   ])('깃이 거절한다: %j', (name) => expect(isBranchName(name)).toBe(false))
 
-  test.each(['main', '기능/할인-계산', 'v1.0', 'a-b/c.d_e', 'a@b', 'a.locked', '#12'])('쓸 수 있다: %s', (name) =>
+  test.each(['main', '기능/할인-계산', 'v1.0', 'a-b/c.d_e', 'a@b', 'a.locked', '#12', 'fix/HEAD'])('쓸 수 있다: %s', (name) =>
     expect(isBranchName(name)).toBe(true),
   )
 })

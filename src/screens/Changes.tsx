@@ -24,7 +24,7 @@ const MAYBE_LANDED =
 
 /** 깃이 받아 주는 브랜치 이름인지 */
 export const isBranchName = (name: string) =>
-  !/^$|[\s\x00-\x1f\x7f~^:?*[\\]|\.\.|@\{|\/\/|^[/-]|[/.]$|\.lock(\/|$)|(^|\/)\./.test(name)
+  !/^(HEAD)?$|[\s\x00-\x1f\x7f~^:?*[\\]|\.\.|@\{|\/\/|^[/-]|[/.]$|\.lock(\/|$)|(^|\/)\./.test(name)
 
 /** 깃허브에 올라간 커밋. 폰에도 정리해야 끝난다 */
 type Landed = { drafts: Draft[]; next: SavedWorkspace; title: string }
