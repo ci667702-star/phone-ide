@@ -321,7 +321,6 @@ main {
 
 .connect > button {
   margin: 24px 0 0 -12px;
-  color: var(--soft);
 }
 
 .connect [role='status'] {
@@ -388,9 +387,16 @@ main {
   border-top: 1px solid var(--line);
 }
 
+/* 누른 줄은 답이 올 때까지 눌린 모습 그대로다 */
+:is(.repos, .branches, .file-rows) li > button[aria-busy='true'] {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
 /* 작업 공간 */
 .workspace {
   overflow: hidden;
+  /* 안의 fixed가 화면이 아니라 여기를 따른다 */
+  contain: layout;
 }
 
 .open-file {
@@ -465,7 +471,8 @@ main {
 
 .file-rows {
   flex: 1;
-  min-height: 0;
+  /* 줄이 몇 개는 보이게 남긴다. 그보다 낮아지면 목록이 통째로 스크롤된다 */
+  min-height: 96px;
   overflow-y: auto;
   padding-bottom: var(--safe-bottom);
   border-top: 1px solid var(--line);
@@ -505,6 +512,11 @@ main {
   background: var(--paper);
   color: var(--soft);
   font-size: inherit;
+}
+
+/* 낮은 화면에서 목록이 통째로 스크롤돼도 따라 올라가지 않는다 */
+.file-list > [role='status'] {
+  position: fixed;
 }
 
 /* 편집기 */

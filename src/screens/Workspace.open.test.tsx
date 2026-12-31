@@ -5,6 +5,7 @@ import {
   A,
   alerts,
   B,
+  busyRows,
   deferred,
   type Deferred,
   editorWith,
@@ -60,6 +61,22 @@ describe('파일 열기', () => {
     await tap('다시 시도')
     await editorWith('class B {}\n')
     expect(alerts()).toEqual([])
+  })
+
+  test('누른 파일은 답이 올 때까지 눌린 채다. 다른 줄을 누르면 표시가 옮겨 가고, 실패하면 풀린다', async () => {
+    await usedPhone()
+    openApp()
+    const slow = deferred<FileResult>()
+    const slower = deferred<FileResult>()
+    vi.spyOn(gh, 'readFile').mockReturnValueOnce(slow.promise).mockReturnValueOnce(slower.promise)
+    await tap(/A\.java/)
+    expect(busyRows()).toEqual([expect.stringContaining('A.java')])
+    await tap(/B\.java/)
+    expect(busyRows()).toEqual([expect.stringContaining('B.java')])
+    screen.getByText('불러오는 중이에요')
+    slower.reject(new NetworkError())
+    await screen.findByText('인터넷에 연결할 수 없어요')
+    expect(busyRows()).toEqual([])
   })
 
   test('목록이 나타나자마자 눌러도 열린다', async () => {

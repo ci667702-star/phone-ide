@@ -7,6 +7,7 @@ import {
   A,
   alerts,
   BAD_TOKEN,
+  busyRows,
   comeFromAnotherPage,
   connect,
   deferred,
@@ -118,6 +119,35 @@ describe('레포 고르기', () => {
     await tap('me/empty')
     await screen.findByText('아직 커밋이 없는 레포예요')
     expect(rows()).toHaveLength(3)
+  })
+
+  test('누른 레포는 답이 올 때까지 눌린 채다. 다른 줄을 누르면 표시가 옮겨 가고, 실패하면 풀린다', async () => {
+    await picker()
+    const slow = deferred<string[]>()
+    const slower = deferred<string[]>()
+    vi.spyOn(gh, 'listBranches').mockReturnValueOnce(slow.promise).mockReturnValueOnce(slower.promise)
+    await tap('me/apco')
+    expect(busyRows()).toEqual(['me/apco'])
+    await tap('me/solo')
+    expect(busyRows()).toEqual(['me/solo'])
+    slower.reject(new NetworkError())
+    await screen.findByText('인터넷에 연결할 수 없어요')
+    expect(busyRows()).toEqual([])
+  })
+
+  test('누른 브랜치도 답이 올 때까지 눌린 채고, 실패하면 풀린다', async () => {
+    await picker()
+    await tap('me/apco')
+    await screen.findByRole('button', { name: 'dev' })
+    expect(busyRows()).toEqual([])
+    const slow = deferred<never>()
+    vi.spyOn(gh, 'loadTree').mockReturnValueOnce(slow.promise)
+    await tap('dev')
+    expect(busyRows()).toEqual(['dev'])
+    screen.getByText('불러오는 중이에요')
+    slow.reject(new NetworkError())
+    await screen.findByText('인터넷에 연결할 수 없어요')
+    expect(busyRows()).toEqual([])
   })
 
   test('목록이 나타나자마자 눌러도 열린다', async () => {

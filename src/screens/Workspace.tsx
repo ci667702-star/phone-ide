@@ -54,7 +54,8 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   // 초안을 읽지 못한 까닭. 그동안은 목록에 ●와 새 파일이 빠져 있을 수 있다
   const [draftsError, setDraftsError] = useState<unknown>(null)
   const [listOpen, setListOpen] = useState(initialPath === null)
-  const [opening, setOpening] = useState(false)
+  // 파일을 여는 중. path는 목록에서 누른 파일이다
+  const [opening, setOpening] = useState<{ path?: string } | null>(null)
   const [failure, setFailure] = useState<{ text: string; retryPath?: string } | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
 
@@ -107,7 +108,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
 
   /** 여는 중이던 것을 그만두고 새 일을 시작한다 */
   function cancelOpening() {
-    setOpening(false)
+    setOpening(null)
     setFailure(null)
     return startJob()
   }
@@ -117,7 +118,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     // 저장이 끝난 바로 그때 바꾼다. 미루면 그 틈에 친 글자가 저장에 실패했을 때 남은 곳이 없다
     flushSync(() => {
       setFile(next)
-      setOpening(false)
+      setOpening(null)
       setListOpen(false)
     })
     rememberOpenFile(session.workspace().repo, path)
@@ -130,21 +131,21 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     retryPath?: string,
   ): Promise<OpenFile | string | null> {
     const isStale = cancelOpening()
-    setOpening(true)
+    setOpening({ path: retryPath })
     try {
       for (;;) {
         const workspace = session.workspace()
         const content = await read(workspace, await readDrafts())
         if (isStale()) return null
         if (content === null || typeof content === 'string') {
-          setOpening(false)
+          setOpening(null)
           setListOpen(true)
           return content
         }
         const saved = await flush()
         if (isStale()) return null
         if (!saved) {
-          setOpening(false)
+          setOpening(null)
           setListOpen(false)
           return null
         }
@@ -154,7 +155,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       }
     } catch (e) {
       if (isStale()) return null
-      setOpening(false)
+      setOpening(null)
       if (e instanceof AuthError) {
         // 새 토큰을 받으면 열려 있던 파일로 돌아온다
         setListOpen(file === null)
@@ -239,6 +240,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             workspace={session.workspace()}
             drafts={drafts}
             openPath={file?.path ?? null}
+            openingPath={opening?.path}
             onPick={(path) => void openFile(path)}
             onCreate={createFile}
             onChangeRepo={() => void changeRepo()}

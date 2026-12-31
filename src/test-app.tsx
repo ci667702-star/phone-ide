@@ -92,6 +92,9 @@ export const unsynced = () => screen.findAllByRole('img', { name: '커밋 안 �
 export const rows = () => screen.queryAllByRole('listitem').map((row) => row.textContent)
 export const alerts = () => screen.queryAllByRole('alert').map((alert) => alert.textContent)
 
+/** 누르고 답을 기다리는 줄 */
+export const busyRows = () => [...document.querySelectorAll('[aria-busy="true"]')].map((row) => row.textContent)
+
 export async function connect(token = TOKEN) {
   await user.click(await tokenField())
   await user.paste(token)

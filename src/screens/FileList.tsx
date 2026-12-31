@@ -24,6 +24,8 @@ interface FileListProps {
   drafts: Draft[]
   /** 열려 있는 파일. 없으면 목록을 닫을 수 없다 */
   openPath: string | null
+  /** 눌러서 여는 중인 파일 */
+  openingPath?: string
   /** 파일을 여는 중이라는 표시나 열지 못한 까닭 */
   children: ReactNode
   onPick(path: string): void
@@ -86,7 +88,12 @@ export function FileList(props: FileListProps) {
         <ul>
           {found.slice(0, MAX_ROWS).map((path) => (
             <li key={path}>
-              <button type="button" className="file-row" onClick={() => props.onPick(path)}>
+              <button
+                type="button"
+                className="file-row"
+                aria-busy={path === props.openingPath || undefined}
+                onClick={() => props.onPick(path)}
+              >
                 {changed.has(path) && <Unsynced />}
                 <span className="file-name">{fileName(path)}</span>
                 <span className="file-folder">{lastFolders(path)}</span>

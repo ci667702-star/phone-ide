@@ -26,22 +26,24 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
   const [repos, setRepos] = useState(received)
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<{ repo: Repo; branches: string[] } | null>(null)
-  const [busy, setBusy] = useState(false)
+  // 답을 기다리는 중. row는 누른 레포나 브랜치다
+  const [busy, setBusy] = useState<{ row?: string } | null>(null)
   const [failure, setFailure] = useState<{ text: string; retry?: () => void } | null>(null)
 
-  async function attempt(job: (isStale: () => boolean) => Promise<void>) {
+  async function attempt(job: (isStale: () => boolean) => Promise<void>, row?: string) {
     if (leaving.current) return
     const isStale = startJob()
-    setBusy(true)
+    setBusy({ row })
     setFailure(null)
     try {
       await job(isStale)
     } catch (e) {
       if (isStale()) return
+      setBusy(null)
       if (e instanceof AuthError) return onAuthError()
-      setFailure({ text: errorText(e), retry: () => void attempt(job) })
+      setFailure({ text: errorText(e), retry: () => void attempt(job, row) })
     }
-    if (!isStale()) setBusy(false)
+    if (!isStale()) setBusy(null)
   }
 
   useEffect(() => {
@@ -65,7 +67,7 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
       if (branches.length === 1) return open(repo, branches[0], isStale)
       const isDefault = (branch: string) => Number(branch === repo.defaultBranch)
       setPicked({ repo, branches: [...branches].sort((a, b) => isDefault(b) - isDefault(a)) })
-    })
+    }, repo.fullName)
 
   const logout = () =>
     attempt(async () => {
@@ -88,7 +90,7 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
 
   function backToRepos() {
     startJob()
-    setBusy(false)
+    setBusy(null)
     setFailure(null)
     setPicked(null)
   }
@@ -125,7 +127,11 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
         <ul className="branches">
           {picked.branches.map((branch) => (
             <li key={branch}>
-              <button type="button" onClick={() => void attempt((isStale) => open(picked.repo, branch, isStale))}>
+              <button
+                type="button"
+                aria-busy={busy?.row === branch || undefined}
+                onClick={() => void attempt((isStale) => open(picked.repo, branch, isStale), branch)}
+              >
                 {branch}
               </button>
             </li>
@@ -149,7 +155,7 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
             <ul className="repos">
               {found.map((repo) => (
                 <li key={repo.fullName}>
-                  <button type="button" onClick={() => void pickRepo(repo)}>
+                  <button type="button" aria-busy={busy?.row === repo.fullName || undefined} onClick={() => void pickRepo(repo)}>
                     {repo.fullName}
                   </button>
                 </li>
