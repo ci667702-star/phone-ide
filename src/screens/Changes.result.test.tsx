@@ -5,6 +5,7 @@ import {
   A,
   alerts,
   BAD_TOKEN,
+  breakStorage,
   button,
   change,
   changesScreen,
@@ -143,11 +144,7 @@ test('올라간 커밋을 폰에 정리하지 못한 동안에는, 그 앞 커�
   await openChanges('변경 1')
   await fill(message(), '하나 더')
   await fill(newBranch(), 'feat/b')
-  const { put } = IDBObjectStore.prototype
-  const broken = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
-    if (this.name === 'workspaces') throw new DOMException('가득 찼다', 'QuotaExceededError')
-    return put.apply(this, args)
-  })
+  const broken = breakStorage('workspaces')
   await user.click(commitButton())
   await screen.findByText('커밋은 올라갔는데 폰에 저장하지 못했어요. 이 화면을 닫지 마세요')
   expect(screen.queryByText(/지난 커밋/)).toBeNull()

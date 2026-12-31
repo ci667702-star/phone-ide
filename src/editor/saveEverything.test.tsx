@@ -3,6 +3,7 @@ import { screen, waitFor } from '@testing-library/react'
 import { NetworkError } from '../github/client'
 import {
   A,
+  breakStorage,
   commitButton,
   committedTo,
   editedA,
@@ -35,16 +36,6 @@ function startSaving() {
 }
 
 const stored = async (branch: string) => (await listDrafts('me/apco', branch)).map(({ baseText, text }) => [baseText, text])
-
-/** 저장소에 쓰지 못하게 한다. 되돌리는 함수를 준다 */
-function breakStore(name: string) {
-  const { put } = IDBObjectStore.prototype
-  const broken = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
-    if (this.name === name) throw new DOMException('가득 찼다', 'QuotaExceededError')
-    return put.apply(this, args)
-  })
-  return () => broken.mockRestore()
-}
 
 test('하던 일이 없으면 친 글만 저장하고 끝난다', async () => {
   await openApp({ open: A })
@@ -108,14 +99,14 @@ test('올라간 커밋을 폰에 정리하지 못했으면 거절된다. 정리�
   await user.click(commitButton())
   const during = startSaving()
   await settle()
-  const repair = breakStore('workspaces')
+  const broken = breakStorage('workspaces')
   release()
   await screen.findByText(UNSETTLED)
   await waitFor(() => expect(during.state).toBe('거절됨'))
   const after = startSaving()
   await waitFor(() => expect(after.state).toBe('거절됨'))
 
-  repair()
+  broken.mockRestore()
   await tap('다시 시도')
   await committedTo('feat/a')
   await expect(saveEverything()).resolves.toBeUndefined()
@@ -127,11 +118,11 @@ test('친 글을 저장하지 못하면 커밋을 기다리지 않고 거절된�
   const release = hold('POST git/refs')
   await user.click(commitButton())
   await settle()
-  const repair = breakStore('drafts')
+  const broken = breakStorage('drafts')
   type(view, '// 여기에만 있다')
   const saving = startSaving()
   await waitFor(() => expect(saving.state).toBe('거절됨'))
-  repair()
+  broken.mockRestore()
   release()
   await committedTo('feat/a')
 })

@@ -56,12 +56,19 @@ afterEach(() => {
 
 export type StoredDraft = Pick<Draft, 'path' | 'baseText' | 'text'> & Partial<Draft>
 
-/** me/apco를 연 적이 있는 폰에서 앱을 연다. open은 마지막에 열었던 파일이다 */
-export async function openApp({ branch = 'main', open, drafts = [] }: { branch?: string; open?: string; drafts?: StoredDraft[] } = {}) {
+type Phone = { branch?: string; open?: string; drafts?: StoredDraft[] }
+
+/** me/apco를 연 적이 있는 폰. open은 마지막에 열었던 파일이다 */
+export async function usedPhone({ branch = 'main', open, drafts = [] }: Phone = {}) {
   await setToken('github_pat_good')
   await saveWorkspace({ repo: 'me/apco', branch, defaultBranch: 'main', tree: await gh.loadTree('me/apco', branch) })
   for (const draft of drafts) await putDraft({ repo: 'me/apco', branch, mode: '100644', ...draft })
   if (open) localStorage.setItem('phone-ide:open', JSON.stringify(['me/apco', open]))
+}
+
+/** usedPhone에서 앱을 연다 */
+export async function openApp(phone?: Phone) {
+  await usedPhone(phone)
   return render(
     <StrictMode>
       <App makeGitHub={() => gh} />
@@ -106,6 +113,15 @@ export const leavePage = () => window.dispatchEvent(new Event('pagehide'))
 
 /** 앱이 하던 일을 마칠 틈을 준다 */
 export const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
+
+/** 폰의 이 저장소에는 쓰지 못하게 한다. mockRestore를 부르면 다시 쓸 수 있다 */
+export function breakStorage(store: string) {
+  const { put } = IDBObjectStore.prototype
+  return vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+    if (this.name === store) throw new DOMException('가득 찼다', 'QuotaExceededError')
+    return put.apply(this, args)
+  })
+}
 
 /** 폰에서 초안을 읽는 바로 그때 act를 부른다 */
 export function whileReading(act: () => void) {

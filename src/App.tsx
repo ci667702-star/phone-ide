@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ApiError, AuthError, createGitHub, type GitHub, type Repo } from './github/client'
+import { OnlyTab, Opening } from './OnlyTab'
 import { Connect } from './screens/Connect'
 import { errorText, Notice } from './screens/Notice'
 import { RepoPicker } from './screens/RepoPicker'
@@ -33,6 +34,14 @@ async function openLast(gh: GitHub): Promise<SavedWorkspace | string | null> {
 
 export function App({ makeGitHub = createGitHub }: { makeGitHub?: (token: string) => GitHub }) {
   useAppHeight()
+  return (
+    <OnlyTab>
+      <Screens makeGitHub={makeGitHub} />
+    </OnlyTab>
+  )
+}
+
+function Screens({ makeGitHub }: { makeGitHub: (token: string) => GitHub }) {
   const startJob = useLatestJob()
   const [gh, setGh] = useState<GitHub | null>(null)
   const [place, setPlace] = useState<Place>({ at: 'start' })
@@ -123,19 +132,14 @@ export function App({ makeGitHub = createGitHub }: { makeGitHub?: (token: string
           onClose={onClose}
         />
       )}
-      {!asking && place.at === 'start' && (
+      {!asking && place.at === 'start' && place.error === undefined && <Opening />}
+      {!asking && place.at === 'start' && place.error !== undefined && (
         <main className="start">
-          {place.error === undefined ? (
-            <p role="status">여는 중이에요</p>
-          ) : (
-            <>
-              <Notice text={errorText(place.error)} onRetry={() => void start()} />
-              {gh && (
-                <button type="button" onClick={pickRepo}>
-                  레포 바꾸기
-                </button>
-              )}
-            </>
+          <Notice text={errorText(place.error)} onRetry={() => void start()} />
+          {gh && (
+            <button type="button" onClick={pickRepo}>
+              레포 바꾸기
+            </button>
           )}
         </main>
       )}

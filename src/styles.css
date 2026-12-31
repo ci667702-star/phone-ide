@@ -141,6 +141,11 @@ input::placeholder {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 
+/* 앱의 화면과 알림을 묶어 숨길 때만 쓴다. 화면은 #root의 세로 줄에 바로 놓인다 */
+.app {
+  display: contents;
+}
+
 /* 페이지는 스크롤되지 않는다. 화면마다 스크롤되는 곳이 따로 있다 */
 main {
   position: relative;
@@ -337,6 +342,15 @@ main {
 
 .start > button {
   margin-left: 4px;
+}
+
+/* 다른 탭에 넘긴 뒤의 화면 */
+.stopped {
+  padding: 14px 16px;
+}
+
+.stopped > button {
+  margin-top: 16px;
 }
 
 /* 레포와 브랜치. 목록이 짧으면 그만큼만, 길면 남은 높이에서 스크롤된다 */
