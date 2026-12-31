@@ -7,7 +7,6 @@ import {
   commitDrafts,
   ConflictError,
   createPullRequest,
-  isOnBranch,
   suggestBranch,
   type Target,
 } from '../github/commit'
@@ -15,6 +14,7 @@ import { listDrafts, write, type SavedWorkspace, type SentCommit } from '../stor
 import type { DraftSession } from '../store/session'
 import { lastMessage, rememberMessage } from '../store/workspace'
 import { errorText } from './Notice'
+import { useUnanswered, type Landed } from './useUnanswered'
 
 const NAME_TAKEN = '이미 있는 브랜치예요. 다른 이름을 써 주세요'
 const NAME_REFUSED = '깃허브가 이 브랜치를 받지 않았어요. 이름을 바꾸거나 레포의 규칙을 확인해 주세요'
@@ -33,12 +33,6 @@ const isRefused = (e: unknown) =>
 /** 토큰에 이 일을 할 권한이 없다는 답인지. 요청이 너무 많아도 403이라 문구까지 본다 */
 const lacksPermission = ({ status, message }: ApiError) =>
   status === 404 || (status === 403 && message === 'Resource not accessible by personal access token')
-
-/** 깃허브에 올라간 커밋. 폰에도 정리해야 끝난다 */
-type Landed = SentCommit & {
-  /** 답을 받지 못했다가 나중에야 올라간 줄 알았다. 그사이 폰의 변경이 달라졌을 수 있다 */
-  foundLater: boolean
-}
 
 type Outcome =
   | { kind: 'committed'; branch: string }
@@ -86,10 +80,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   const running = useRef<{ job: Job; done: Promise<void> } | null>(null)
   /** 깃허브에 올라갔지만 폰에는 아직 정리하지 못한 커밋 */
   const landed = useRef<Landed | null>(null)
-  /** 보냈지만 올라갔는지 모르는 커밋. 나중에 보낸 것부터 있다 */
-  const unanswered = useRef<SentCommit[]>([])
-  /** 그것을 폰에 적지 못했다 */
-  const unrecorded = useRef(false)
+  const { unanswered, unrecorded, findLanded, keepRecord } = useUnanswered(gh, session)
   /** 깃허브를 기다리는 사이에 다른 파일을 열 수 있어, 그때의 것을 부른다. 화면을 떠났으면 null이다 */
   const latest = useRef<Pick<CommitOptions, 'flush' | 'onCommitted'> | null>(null)
   useLayoutEffect(() => {
@@ -178,16 +169,6 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     })
   }
 
-  /** 답을 받지 못한 커밋 가운데 깃허브에 올라가 있는 것. mine은 지금 보내던 커밋이다. 확인하지 못하면 던진다 */
-  async function findLanded(mine?: SentCommit): Promise<Landed | null> {
-    if (unanswered.current.length === 0) unanswered.current = await session.sent()
-    for (const sent of unanswered.current) {
-      const { repo, branch, tree } = sent.next
-      if (await isOnBranch(gh, repo, branch, tree.headSha)) return { ...sent, foundLater: sent !== mine }
-    }
-    return null
-  }
-
   /** 답을 받지 못한 커밋부터 찾아 정리한다. 찾았거나 확인하지 못해서 새로 보내면 안 되면 true */
   async function resolveUnanswered(mine?: SentCommit): Promise<boolean> {
     try {
@@ -198,17 +179,6 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       explain(e)
     }
     return true
-  }
-
-  /** 폰의 기록을 unanswered에 맞춘다. 저장 공간이 없어 적지 못해도, 코드를 폰 밖으로 꺼낼 길은 막지 않는다 */
-  async function keepRecord() {
-    const commits = unanswered.current
-    try {
-      await (commits.length > 0 ? session.remember(commits) : session.forget())
-      unrecorded.current = false
-    } catch {
-      unrecorded.current = commits.length > 0
-    }
   }
 
   async function send() {
