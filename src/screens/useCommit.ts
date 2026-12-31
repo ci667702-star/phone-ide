@@ -202,8 +202,10 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       return finish({ kind: 'unsettled' })
     }
     landed.current = null
-    await onCommitted(next)
     const { repo, branch, defaultBranch } = next
+    // 목록을 다시 읽는 사이에 페이지가 꺼져도, 끝난 커밋의 메시지가 다음 커밋에 나오지 않게 먼저 지운다
+    rememberMessage(repo, '')
+    await onCommitted(next)
     // 어디서 갈라져 나왔는지 모르거나 그 이름으로 다시 만든 브랜치면 기본 브랜치로 보낸다
     const base = next.base && next.base !== branch ? next.base : defaultBranch
     unconfirmed.current.clear()
@@ -239,7 +241,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
         if (e instanceof AuthError) return onAuthError()
         const refused = e instanceof ApiError && e.status === 422
         const text = refused
-          ? 'PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지 확인해 주세요'
+          ? `PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지, ${offer.base} 브랜치가 아직 있는지 확인해 주세요`
           : errorText(e)
         setOffer({ ...offer, refused: refused || offer.refused, failure: { text, canRetry: !refused } })
       }

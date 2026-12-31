@@ -4,6 +4,7 @@ import { createFakeGitHub } from '../../dev/fakeGitHub'
 import { createPullRequest } from '../github/commit'
 import type { SavedWorkspace } from '../store/db'
 import type { DraftSession } from '../store/session'
+import { lastMessage } from '../store/workspace'
 import { useCommit } from './useCommit'
 
 /** 늘 A.java 하나를 고친 채로 있는 세션 */
@@ -56,3 +57,22 @@ test.each(['PR 링크를', 'PR을 거절당한 것을'])(
     expect(result.current.awaitsPullRequest).toBe(true)
   },
 )
+
+test('폰에 정리한 커밋의 메시지는 바로 지운다. 그 직후에 페이지가 꺼져도 다음 커밋에 다시 나오지 않는다', async () => {
+  const gh = createFakeGitHub({ 'me/apco': { main: { 'A.java': 'class A {}\n' } } })
+  const tree = await gh.loadTree('me/apco', 'main')
+  const session = sessionOn({ repo: 'me/apco', branch: 'main', defaultBranch: 'main', tree })
+  // 정리한 다음 목록을 다시 읽다가 페이지가 꺼졌다
+  const onCommitted = vi.fn(() => new Promise<void>(() => {}))
+  const { result } = renderHook(() =>
+    useCommit({ gh, session, flush: async () => true, onCommitted, onAuthError: () => {} }),
+  )
+  act(() => {
+    result.current.setMessage('고침')
+    result.current.setNewBranch('feat/a')
+  })
+  expect(lastMessage('me/apco')).toBe('고침')
+  act(() => result.current.commit())
+  await waitFor(() => expect(onCommitted).toHaveBeenCalled())
+  expect(lastMessage('me/apco')).toBe('')
+})

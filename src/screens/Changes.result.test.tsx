@@ -354,6 +354,18 @@ describe('PR', () => {
     expect(button('PR 만들기')!.disabled).toBe(false)
   })
 
+  test('갈라져 나온 브랜치가 그사이 지워졌으면, 없는 PR을 찾지 않게 그 브랜치도 알려준다', async () => {
+    await readyToCommit({ branch: 'dev' })
+    await fill(newBranch(), 'feat/a')
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    gh.moveBranch('me/apco', 'dev', null)
+    await tap('PR 만들기')
+    await screen.findByText(
+      'PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지, dev 브랜치가 아직 있는지 확인해 주세요',
+    )
+  })
+
   test('인터넷이 끊기면 알리고 다시 시도한다', async () => {
     await commit()
     gh.failWith(new NetworkError())
