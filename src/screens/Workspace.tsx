@@ -1,16 +1,18 @@
 import type { EditorView } from '@codemirror/view'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { createAutosave } from '../editor/autosave'
+import { createAutosave, saveEverything } from '../editor/autosave'
 import { Editor } from '../editor/Editor'
 import { KeyBar } from '../editor/KeyBar'
 import { AuthError, type GitHub } from '../github/client'
+import { reloadPage } from '../reload'
 import type { Draft, SavedWorkspace } from '../store/db'
 import type { DraftSession } from '../store/session'
 import { newPathError, rememberOpenFile } from '../store/workspace'
 import { Changes, ChangesButton } from './Changes'
 import { FileList, fileName, Unsynced } from './FileList'
 import { errorText, Notice } from './Notice'
+import { useAfterBreak } from './useAfterBreak'
 import { useBackToClose } from './useBackToClose'
 import { useCommit } from './useCommit'
 import { useLatestJob } from './useLatestJob'
@@ -70,7 +72,26 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   const [saveFailed, setSaveFailed] = useState(false)
   const [changesOpen, setChangesOpen] = useState(false)
   const closeChanges = useBackToClose(changesOpen, () => setChangesOpen(false))
+  // 변경 화면이 닫힌 뒤에 되돌리지 못한 파일. 화면이 열려 있으면 거기서 알린다
+  const [undoFailed, setUndoFailed] = useState<string | null>(null)
+  // 되돌리기가 끝났을 때의 것을 봐야 한다
+  const changesShown = useRef(changesOpen)
+  useLayoutEffect(() => {
+    changesShown.current = changesOpen
+  }, [changesOpen])
   const commit = useCommit({ gh, session, flush, onCommitted: refreshDrafts, onAuthError })
+
+  useAfterBreak(() => void refreshAfterBreak().catch(() => {}))
+  /** 편집기와 새 파일에 들어온 입력의 수 */
+  const inputs = useRef(0)
+  // 다시 열어도 되는지는 읽고 저장하는 동안에도 바뀐다. 화면이 사라졌으면 null이다
+  const latest = useRef<{ hidden: boolean; changesOpen: boolean; commit: typeof commit } | null>(null)
+  useLayoutEffect(() => {
+    latest.current = { hidden, changesOpen, commit }
+    return () => {
+      latest.current = null
+    }
+  })
 
   useEffect(() => {
     if (initialPath === null) void refreshDrafts()
@@ -129,19 +150,25 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   }
 
   function makeOpenFile(path: string, text: string, editorKey = 0): OpenFile {
-    const file: OpenFile = { path, text, editorKey, autosave: createAutosave((latest) => save(file, latest)) }
+    const autosave = createAutosave((latest) => save(file, latest))
+    const change = (text: string) => {
+      inputs.current++
+      autosave.change(text)
+    }
+    const file: OpenFile = { path, text, editorKey, autosave: { ...autosave, change } }
     return file
   }
 
   function show({ path, text }: Content): OpenFile {
     const next = makeOpenFile(path, text)
+    // 편집기를 그리다가 죽으면 CrashScreen이 지우므로, 그리기 전에 적어야 한다
+    rememberOpenFile(session.workspace().repo, path)
     // 저장이 끝난 바로 그때 바꾼다. 미루면 그 틈에 친 글자가 저장에 실패했을 때 남은 곳이 없다
     flushSync(() => {
       setFile(next)
       setOpening(null)
       setListOpen(false)
     })
-    rememberOpenFile(session.workspace().repo, path)
     return next
   }
 
@@ -241,6 +268,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       await readDrafts()
       if (isStale()) return
       commit.suggestName()
+      setUndoFailed(null)
       setChangesOpen(true)
       // 첫 파일을 여는 중이었으면 닫았을 때 보여줄 것이 목록뿐이다
       if (!file) setListOpen(true)
@@ -274,6 +302,42 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     await refreshDrafts()
   }
 
+  async function undoFile(path: string) {
+    try {
+      await commit.undo(() => undo(path))
+    } catch (e) {
+      // 변경 화면이 닫혔으면 알릴 곳이 여기뿐이다. 되돌리는 동안에는 다시 열 수 없다
+      if (!changesShown.current) setUndoFailed(path)
+      throw e
+    }
+  }
+
+  /** 오래 쉬었다 돌아왔으면, 브랜치가 바뀌었고 잃을 것이 없을 때만 새로 연다. 같으면 보던 자리를 둔다 */
+  async function refreshAfterBreak() {
+    const typed = inputs.current
+    // 초안을 읽은 뒤의 것을 봐야 하므로 순서를 바꾸지 않는다
+    const somethingToLose = async () => {
+      if ((await session.drafts()).length > 0 || inputs.current !== typed) return true
+      const now = latest.current
+      // 열린 변경 화면에는 본 결과, PR 보기, 적던 커밋 메시지가 있을 수 있다
+      if (!now || now.hidden || now.changesOpen) return true
+      const { locked, unseen, awaitsPullRequest } = now.commit
+      // locked는 올리는 중이거나 올린 커밋이 정리되지 않은 때다
+      return locked || unseen || awaitsPullRequest
+    }
+
+    if (await somethingToLose()) return
+    const { repo, branch, tree } = session.workspace()
+    if ((await gh.loadTree(repo, branch)).headSha === tree.headSha) return
+    // 새로고침이 취소되면 저장부터 다시 한다. 그사이에 잃을 것이 생겼으면 그만둔다
+    const reloadIfNothingToLose = async () => {
+      await saveEverything()
+      if (await somethingToLose()) return
+      reloadPage(() => reloadIfNothingToLose().catch(() => {}))
+    }
+    await reloadIfNothingToLose()
+  }
+
   // 되돌리는 동안 버린 글을 다시 열거나 이어 쓰면, 그 글이 되살아나거나 새로 친 글자까지 버려진다
   const covered = changesOpen || commit.busy === 'undo'
   const changesButton = <ChangesButton count={drafts.length} commit={commit} onClick={() => void openChanges()} />
@@ -283,6 +347,12 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     <>
       {/* 목록이나 연결 화면에 가려지면 안 되므로 바깥에 둔다 */}
       {saveFailed && <Notice text="폰에 저장하지 못했어요. 이 화면을 닫지 마세요" onRetry={() => void flush()} />}
+      {/* 여기서 다시 버리면 그 뒤에 친 글까지 묻지 않고 사라지므로, 확인을 거치는 변경 화면으로 보낸다 */}
+      {!hidden && drafts.some((draft) => draft.path === undoFailed) && (
+        <Notice
+          text={`${fileName(undoFailed!)}를 되돌리지 못했어요. 고친 내용은 그대로 있어요. 변경 화면에서 다시 되돌려 주세요`}
+        />
+      )}
       <main className="workspace" hidden={hidden}>
         <div className="open-file" inert={listOpen || covered}>
           <header className="topbar">
@@ -337,7 +407,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             branch={session.workspace().branch}
             drafts={drafts}
             commit={commit}
-            onUndo={(path) => commit.undo(() => undo(path))}
+            onUndo={undoFile}
             onClose={closeChanges}
           />
         )}

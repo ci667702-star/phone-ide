@@ -95,6 +95,8 @@ function Screens({ makeGitHub }: { makeGitHub: (token: string) => GitHub }) {
     await clearToken()
     setGh(null)
     setOpened(null)
+    // 로그아웃하는 동안 뒤로 가기로 편집에 돌아갔을 수 있다. 다시 연결하면 레포를 고른다
+    setPlace({ at: 'repos', repos: null })
     setAsking('first')
   }
 

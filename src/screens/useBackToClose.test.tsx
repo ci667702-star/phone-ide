@@ -52,6 +52,7 @@ function openApp() {
         closeButton: {
           목록: useBackToClose(shown.includes('목록'), () => hide('목록')),
           변경: useBackToClose(shown.includes('변경'), () => hide('변경')),
+          연결: useBackToClose(shown.includes('연결'), () => hide('연결')),
         },
       }
     },
@@ -62,7 +63,7 @@ function openApp() {
     closed,
     shown: () => result.current.shown,
     show: (...names: string[]) => act(() => flushSync(() => result.current.setShown(names))),
-    pressClose: (name: '목록' | '변경') => act(() => result.current.closeButton[name]()),
+    pressClose: (name: '목록' | '변경' | '연결') => act(() => result.current.closeButton[name]()),
   }
 }
 
@@ -150,8 +151,8 @@ test('한 번에 두 항목을 뒤로 가면 두 화면을 위에서부터 닫�
   await expectEachPressToCount(app, [])
 })
 
-// jsdom에서는 항목을 거두고 popstate가 오기까지 2~3ms가 걸린다
-describe.each([0, 1, 2, 3, 4, 50])('빨리 누르기: %ims마다', (ms) => {
+// 항목은 30ms 뒤에 거두고, jsdom에서는 popstate가 오기까지 2~3ms가 더 걸린다. 29~33ms는 거두는 중이다
+describe.each([0, 1, 2, 3, 4, 29, 30, 31, 32, 33, 50])('빨리 누르기: %ims마다', (ms) => {
   const pause = () => wait(ms)
 
   test('열고 닫기를 열 번 되풀이해도 한 번에 나간다', async () => {
@@ -221,6 +222,77 @@ test('화면이 닫히는 순간 누른 뒤로 가기가 앱을 나가지 않는
   history.back()
   // 브라우저는 이미 뒤로 가고 있지만 popstate는 아직 오지 않았다
   setTimeout(() => app.show())
+  await expectEachPressToCount(app, [])
+})
+
+/**
+ * 크롬의 순서로 뒤로 가기를 누른다. 누른 것의 popstate는 ms 뒤에 오고,
+ * 그 전에 앱이 부른 go()는 누른 곳에서 이어 세므로 popstate가 따로 한 번 더 온다
+ */
+function pressBackArrivingIn(ms: number) {
+  const go = history.go.bind(history)
+  const depth = () => (history.state as { screens?: number } | null)?.screens ?? 0
+  const from = depth()
+  let asked = 0
+  const early = vi.spyOn(history, 'go').mockImplementation((delta) => void (asked += delta!))
+  setTimeout(() => {
+    early.mockRestore()
+    const arriveLater = () => {
+      if (asked) setTimeout(() => go(from - 1 + asked - depth()))
+    }
+    window.addEventListener('popstate', arriveLater, { once: true })
+    go(-1)
+  }, ms)
+}
+
+describe.each([1, 5, 15])('누른 뒤로 가기가 %ims 뒤에 닿는다', (arrival) => {
+  test.each([0, 1, 3, 8, 20])('그사이 위 화면이 닫히고 %ims 뒤에 다른 화면이 열려도 아래 화면은 그대로다', async (later) => {
+    const app = openApp()
+    app.show('목록')
+    app.show('목록', '변경')
+    await settled()
+    pressBackArrivingIn(arrival)
+    app.show('목록')
+    await wait(later)
+    app.show('목록', '연결')
+    await settled()
+    expect(app.shown()).toContain('목록')
+    // 남은 화면은 뒤로 가기 한 번에 하나씩 닫힌다
+    await expectEachPressToCount(app, app.shown())
+  })
+})
+
+/** 느린 폰. 앱이 부른 go()가 ms 뒤에야 움직여, 그사이에 화면이 더 바뀐다 */
+function slowDownGo(ms: number) {
+  const go = history.go.bind(history)
+  return vi.spyOn(history, 'go').mockImplementation((delta) => void setTimeout(() => go(delta), ms))
+}
+
+test('항목을 거두는 이동이 끝나기 전에 열린 화면은, 끝난 뒤에 쌓는다', async () => {
+  const app = openApp()
+  app.show('목록')
+  await settled()
+  const slow = slowDownGo(100)
+  app.show()
+  await wait(50)
+  app.show('목록', '변경')
+  await wait(100)
+  // 여기부터의 뒤로 가기는 늦추지 않는다
+  slow.mockRestore()
+  await expectEachPressToCount(app, ['목록', '변경'])
+})
+
+test('항목을 거두는 이동이 끝나기 전에는 또 거두지 않는다', async () => {
+  const app = openApp()
+  app.show('목록')
+  app.show('목록', '변경')
+  await settled()
+  const slow = slowDownGo(100)
+  app.show('목록')
+  await wait(50)
+  app.show()
+  await wait(200)
+  slow.mockRestore()
   await expectEachPressToCount(app, [])
 })
 

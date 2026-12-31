@@ -325,7 +325,8 @@ describe('새로고침을 눌러 둔 탭이 다른 탭에 밀리면', () => {
   beforeEach(() => {
     reload.mockClear()
     vi.stubGlobal('location', { reload })
-    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: {} } })
+    const value = { controller: {}, getRegistration: async () => undefined }
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value })
     sw.needRefresh = true
   })
   afterEach(() => void Reflect.deleteProperty(navigator, 'serviceWorker'))

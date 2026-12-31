@@ -30,8 +30,14 @@ function removeEntries() {
   history.go(-extra)
 }
 
-// 닫힌 화면을 그리는 동안 눌린 뒤로 가기의 popstate를 먼저 받는다. 바로 거두면 두 이동이 더해져 앱을 나간다
-const removeEntriesLater = () => setTimeout(removeEntries)
+// 눌린 뒤로 가기의 popstate는 몇 밀리초 늦게 온다. 그 전에 거두면 두 이동이 더해져 앱을 나가거나 아래 화면까지 닫힌다.
+// 기다리는 사이에 열린 화면은 남은 항목을 물려받는다. 마지막으로 바뀐 때부터 기다려야 하므로 앞의 예약은 버린다
+const REMOVE_AFTER_MS = 30
+let removal: ReturnType<typeof setTimeout> | undefined
+function removeEntriesLater() {
+  clearTimeout(removal)
+  removal = setTimeout(removeEntries, REMOVE_AFTER_MS)
+}
 
 window.addEventListener('popstate', (event) => {
   moving = false
