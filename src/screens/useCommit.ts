@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { trackJob } from '../editor/autosave'
 import { ApiError, AuthError, NetworkError, type GitHub } from '../github/client'
 import {
   BranchExistsError,
@@ -34,7 +35,7 @@ type Outcome =
   | { kind: 'committed'; branch: string }
   | { kind: 'failed'; text: string; canRetry: boolean }
   | { kind: 'bad-name'; text: string }
-  | { kind: 'unsettled'; landed: Landed }
+  | { kind: 'unsettled' }
 
 /** 마지막 커밋으로 만들 PR. 만들었으면 url이 있다 */
 type Offer = {
@@ -72,9 +73,21 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   const [offer, setOffer] = useState<Offer | null>(null)
   const [unseen, setUnseen] = useState(false)
   // 화면이 다시 그려지기 전에 온 두 번째 누름도 막아야 하므로 state로는 늦다
-  const running = useRef(false)
+  const running = useRef<Promise<void> | null>(null)
+  /** 깃허브에 올라갔지만 폰에는 아직 정리하지 못한 커밋 */
+  const landed = useRef<Landed | null>(null)
   /** 올라갔는지 모르는 채로 끝난 브랜치 */
   const unconfirmed = useRef(new Set<string>())
+
+  useEffect(
+    () =>
+      trackJob(() => {
+        // 정리하지 못한 채 새로고침하면 올라간 줄 모르고 또 커밋하게 된다
+        if (landed.current && !running.current) throw new Error('올라간 커밋을 폰에 정리하지 못했습니다')
+        return running.current
+      }),
+    [],
+  )
 
   const target = picked ?? (session.workspace().branch.startsWith('phone/') ? 'current' : 'new')
   const newBranch = typedName ?? suggestedName
@@ -106,12 +119,11 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   /** 깃허브에 쓰는 일과 되돌리기는 한 번에 하나만 한다. 되돌리는 중에 커밋하면 버린 내용이 올라간다 */
   async function run(job: Job, work: () => Promise<void>) {
     if (running.current) return
-    running.current = true
     setBusy(job)
     try {
-      await work()
+      await (running.current = work())
     } finally {
-      running.current = false
+      running.current = null
       setBusy(null)
     }
   }
@@ -143,7 +155,8 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       return explain(e, branch, isNew)
     }
     // 깃허브는 256자가 넘는 PR 제목을 거절한다
-    await settle({ drafts, next, title: text.split('\n', 1)[0].trim().slice(0, 256), isNew })
+    landed.current = { drafts, next, title: text.split('\n', 1)[0].trim().slice(0, 256), isNew }
+    await settle(landed.current)
   }
 
   /** 올리지 못한 까닭을 알린다 */
@@ -173,13 +186,13 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   }
 
   /** 올라간 커밋을 폰에도 정리한다 */
-  async function settle(landed: Landed) {
-    const { drafts, next, title, isNew } = landed
+  async function settle({ drafts, next, title, isNew }: Landed) {
     try {
       await session.settle(drafts, next)
     } catch {
-      return finish({ kind: 'unsettled', landed })
+      return finish({ kind: 'unsettled' })
     }
+    landed.current = null
     await onCommitted(next)
     const { repo, branch, defaultBranch } = next
     unconfirmed.current.clear()
@@ -200,7 +213,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     run('commit', async () => {
       try {
         // 이미 올라간 커밋은 다시 보내지 않고 정리만 한다
-        await (outcome?.kind === 'unsettled' ? settle(outcome.landed) : send())
+        await (landed.current ? settle(landed.current) : send())
       } catch (e) {
         // 폰의 저장소를 읽지 못했다. 보낸 것은 없다
         fail(errorText(e), true)
