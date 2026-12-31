@@ -92,6 +92,12 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
 
   const fail = (text: string, canRetry = false) => finish({ kind: 'failed', text, canRetry })
 
+  /** 앞선 결과를 지운다. 보내지 못하고 끝나면 이번에 누른 것의 결과처럼 보인다 */
+  function forgetResults() {
+    setOutcome(null)
+    setOffer((offer) => offer && { ...offer, failure: undefined })
+  }
+
   /** 깃허브에 쓰는 일은 한 번에 하나만 한다 */
   async function run(job: 'commit' | 'pr', work: () => Promise<void>) {
     if (running.current) return
@@ -106,6 +112,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   }
 
   async function send() {
+    forgetResults()
     const isNew = target === 'new'
     const name = newBranch.trim()
     if (isNew && !isBranchName(name)) return finish({ kind: 'bad-name', text: '쓸 수 없는 브랜치 이름이에요' })

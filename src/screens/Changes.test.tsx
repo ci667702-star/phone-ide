@@ -940,6 +940,95 @@ describe('커밋', () => {
     expect(toCurrent().checked).toBe(true)
   })
 
+  describe('커밋하지 못하고 끝나면 앞선 결과를 이번 결과처럼 보여주지 않는다', () => {
+    /** phone/x에 커밋하고, 더 고쳐서 다음 커밋의 메시지까지 적는다 */
+    async function readyAgain() {
+      const view = await readyToCommit({ branch: 'phone/x' })
+      await user.click(commitButton())
+      await committedTo('phone/x')
+      await closeChanges()
+      type(view, '// 하나 더')
+      leavePage()
+      await openChanges('변경 1')
+      await fill(message(), '하나 더')
+      return view
+    }
+
+    /** 새로 올라간 것이 없고, 화면에도 그렇게 보인다 */
+    async function expectOnlyFirstCommit() {
+      await settle()
+      expect(screen.queryByText(/커밋했어요/)).toBeNull()
+      expect(screen.getByText('지난 커밋은 phone/x 브랜치에 있어요')).toBeTruthy()
+      expect(message().value).toBe('하나 더')
+      expect(sent('PATCH git/refs/heads/phone/x')).toHaveLength(1)
+    }
+
+    async function connectAgain() {
+      await screen.findByText(BAD_TOKEN)
+      gh.failWith(null)
+      await user.click(await screen.findByLabelText('만든 토큰 붙여넣기'))
+      await user.paste('github_pat_new')
+      await tap('연결하기')
+      await waitFor(() => expect(changesScreen()).not.toBeNull())
+    }
+
+    test('토큰이 만료됐을 때', async () => {
+      await readyAgain()
+      gh.failWith(new AuthError())
+      await user.click(commitButton())
+      await connectAgain()
+      await expectOnlyFirstCommit()
+    })
+
+    test('폰에 저장하지 못했을 때', async () => {
+      const view = await readyAgain()
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+        throw new DOMException('가득 찼다', 'QuotaExceededError')
+      })
+      type(view, '// 여기에만 있다')
+      await user.click(commitButton())
+      await screen.findByText(NOT_SAVED)
+      await expectOnlyFirstCommit()
+    })
+
+    test('되돌리지 못했을 때', async () => {
+      await readyAgain()
+      vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(() => {
+        throw new DOMException('실패', 'UnknownError')
+      })
+      whileReading(() => commitButton().click())
+      await discard('A.java')
+      await waitFor(() => expect(change('A.java').getByRole('alert').textContent).toBe('문제가 생겼어요'))
+      await expectOnlyFirstCommit()
+    })
+
+    test('보낼 것이 남지 않았을 때', async () => {
+      const view = await readyAgain()
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: editedA.text } })
+      await user.click(commitButton())
+      await screen.findByText('고친 파일이 없어요')
+      await expectOnlyFirstCommit()
+    })
+
+    test('앞선 결과가 실패였을 때도 그 까닭과 다시 시도 버튼을 지운다', async () => {
+      await readyAgain()
+      // PR의 다시 시도를 커밋의 것으로 알고 누르면 안 된다
+      gh.failWith(new NetworkError())
+      await tap('PR 만들기')
+      await screen.findByText('인터넷에 연결할 수 없어요')
+      await user.click(commitButton())
+      await screen.findByText(UNCONFIRMED)
+      expect(alerts()).toHaveLength(1)
+
+      gh.failWith(new AuthError())
+      await user.click(commitButton())
+      await connectAgain()
+      await expectOnlyFirstCommit()
+      expect(alerts()).toEqual([])
+      expect(button('다시 시도')).toBeNull()
+    })
+  })
+
   describe('거절당하면', () => {
     test.each([
       ['그사이 남이 커밋했으면', CONFLICT, () => gh.moveBranch('me/apco', 'main', { ...files, [B]: '남이 고침' })],
