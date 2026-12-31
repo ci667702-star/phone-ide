@@ -23,6 +23,7 @@ describe('꺾인 줄의 들여쓰기', () => {
     ['16칸까지만 따라간다', `${' '.repeat(24)}int a;`, '18'],
     ['앞이 탭인 줄은 그대로 둔다', '\tint a;', ''],
     ['공백 뒤에 탭이 있어도 그대로 둔다', '  \tint a;', ''],
+    ['글자 뒤에 탭이 있어도 그대로 둔다', '    int a;\t// 가', ''],
   ])('%s', (_, text, expected) => {
     expect(hang(open(text))).toBe(expected)
   })

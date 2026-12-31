@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { hangingIndent } from '../editor/wrapIndent'
 import type { Draft } from '../store/db'
 import './changes.css'
 import { diffRows, type DiffRow } from './diffRows'
@@ -165,7 +166,7 @@ function Diff({ rows }: { rows: DiffRow[] | null }) {
             {rows.slice(0, MAX_ROWS).map(({ sign, number, text, afterGap }, i) => (
               <tr key={i} className={[rowClass[sign], afterGap && 'after-gap'].filter(Boolean).join(' ') || undefined}>
                 <td>{number}</td>
-                <td>{sign + text}</td>
+                <td style={hangStyle(text)}>{sign + text}</td>
               </tr>
             ))}
           </tbody>
@@ -177,6 +178,12 @@ function Diff({ rows }: { rows: DiffRow[] | null }) {
 }
 
 const rowClass = { '+': 'added', '-': 'removed', ' ': '', '': 'note' }
+
+/** 꺾인 줄을 편집기와 같은 자리에 잇는다. 맨 앞의 +나 -가 한 칸을 더 쓴다 */
+function hangStyle(text: string) {
+  const hang = hangingIndent(text)
+  return { '--hang': hang > 0 ? hang + 1 : 0 } as CSSProperties
+}
 
 function CommitForm({ branch, hasChanges, commit }: { branch: string; hasChanges: boolean; commit: Commit }) {
   const id = useId()

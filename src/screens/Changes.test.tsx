@@ -212,6 +212,20 @@ describe('바뀐 줄', () => {
     expect(change('empty.txt').getByText('빈 파일이에요')).toBeTruthy()
   })
 
+  test('꺾인 줄은 편집기처럼 제 줄의 들여쓰기 아래에 이어진다. 맨 앞의 +나 -가 한 칸을 더 쓴다', async () => {
+    const lines = ['int a;', '    int b;', `${' '.repeat(24)}int c;`, '\tint d;', '    int e;\t// 탭']
+    await openApp({ drafts: [{ path: 'New.java', baseText: null, text: lines.join('\n') + '\n' }] })
+    await openChanges()
+    const cells = changesScreen()!.querySelectorAll<HTMLElement>('.diff td:last-child')
+    expect(Array.from(cells, (cell) => [cell.textContent, cell.style.getPropertyValue('--hang')])).toEqual([
+      ['+int a;', '3'],
+      ['+    int b;', '7'],
+      [`+${' '.repeat(24)}int c;`, '19'],
+      ['+\tint d;', '0'],
+      ['+    int e;\t// 탭', '0'],
+    ])
+  })
+
   const newFile = (path: string, lines: number): StoredDraft => ({ path, baseText: null, text: 'x\n'.repeat(lines) })
 
   test('모두 200줄까지는 펼쳐 두고, 이름을 누르면 접고 편다', async () => {

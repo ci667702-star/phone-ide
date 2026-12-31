@@ -155,21 +155,23 @@
   color: var(--danger);
 }
 
-/* 긴 줄은 이 안에서만 옆으로 스크롤된다 */
 .diff {
-  overflow-x: auto;
   background: var(--surface);
   font: 16px / 1.5 var(--font-code);
 }
 
 .diff table {
-  min-width: 100%;
+  width: 100%;
   border-collapse: collapse;
 }
 
+/* 줄 끝만 바뀌어도 보이도록 긴 줄은 꺾는다. 꺾인 줄은 편집기처럼 --hang 글자만큼 들여 잇는다(editor/wrapIndent.ts) */
 .diff td {
-  padding: 0 16px 0 0;
-  white-space: pre;
+  padding: 0 16px 0 calc(var(--hang, 0) * 1ch);
+  text-indent: calc(var(--hang, 0) * -1ch);
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   tab-size: 4;
 }
 
@@ -178,7 +180,9 @@
   padding: 0 8px;
   color: var(--soft);
   font-size: 12px;
+  line-height: 24px;
   text-align: right;
+  white-space: nowrap;
 }
 
 .diff .added {

@@ -4,9 +4,14 @@ import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate
 
 const MAX_INDENT = 16
 
+/** 꺾인 줄을 몇 글자 들여 이을지. 탭이 있는 줄은 0이다. 음수 text-indent는 그 뒤의 탭이 멈추는 자리를 모두 옮긴다 */
+export function hangingIndent(line: string): number {
+  return line.includes('\t') ? 0 : Math.min(/^ */.exec(line)![0].length, MAX_INDENT) + 2
+}
+
 // 같은 값은 같은 장식을 써야, 줄 안에서 글자를 칠 때 줄의 속성을 다시 쓰지 않는다(쓰면 안드로이드에서 한글 조합이 끊긴다)
-const hangs = Array.from({ length: MAX_INDENT + 1 }, (_, indent) =>
-  Decoration.line({ attributes: { style: `--hang: ${indent + 2}` } }),
+const hangs = Array.from({ length: MAX_INDENT + 3 }, (_, hang) =>
+  Decoration.line({ attributes: { style: `--hang: ${hang}` } }),
 )
 
 function decorate(view: EditorView): DecorationSet {
@@ -15,11 +20,8 @@ function decorate(view: EditorView): DecorationSet {
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to; ) {
       const line = view.state.doc.lineAt(pos)
-      const space = /^[ \t]*/.exec(line.text)![0]
-      // 탭이 있으면 두지 않는다. 음수 text-indent는 탭이 멈추는 자리를 옮긴다
-      if (line.from > last && !space.includes('\t')) {
-        builder.add(line.from, line.from, hangs[Math.min(space.length, MAX_INDENT)])
-      }
+      const hang = hangingIndent(line.text)
+      if (line.from > last && hang > 0) builder.add(line.from, line.from, hangs[hang])
       last = line.from
       pos = line.to + 1
     }
