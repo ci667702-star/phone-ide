@@ -315,7 +315,7 @@ Changes(props: { gh: GitHub; session: DraftSession; onCommitted(next: SavedWorks
   - `인터넷 끊김`: `인터넷이 끊겨 커밋됐는지 확인하지 못했어요. 코드는 폰에 남아 있어요`와 다시 시도 버튼. 그 뒤 다시 시도해서 `BranchExistsError`나 `ConflictError`가 나면 `조금 전 커밋이 이미 올라갔을 수 있어요. 깃허브에서 확인하거나 새 브랜치 이름으로 커밋해 주세요`.
   - `되돌리기`: 확인을 거친 뒤 그 파일의 초안만 지운다.
   - `뒤로 가기`: 폰의 뒤로 가기는 변경 화면을 닫고 편집기로 돌아간다. 커밋은 계속 진행된다.
-  - `PR`: 기본 브랜치가 아닌 곳에 커밋한 뒤 `PR 만들기`를 누르면 `base`가 `defaultBranch`이고, 완료 뒤 PR 링크가 보인다. 422면 `PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지 확인해 주세요`.
+  - `PR`: 새 브랜치에 커밋한 뒤 `PR 만들기`를 누르면 `base`가 그 브랜치가 갈라져 나온 브랜치이고, 완료 뒤 PR 링크가 보인다. 앱이 만든 브랜치에서 또 만든 브랜치는 처음 갈라져 나온 곳을 이어받는다. 갈라져 나온 곳을 모르거나 자기 자신이면 `defaultBranch`이고, 그것도 자기 자신이면 만들지 않는다. 버튼 바로 위에 `<head> → <base>`를 보여준다. 422면 `PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지 확인해 주세요`.
 - [ ] **Step 2:** `npx vitest run src/screens` → FAIL.
 - [ ] **Step 3:** `diff`의 `structuredPatch`(앞뒤 3줄)로 구현한다. 커밋에 성공하면 `session.settle` → `onCommitted` 순서로 부르고, 되돌리기는 `session.discard`를 쓴다. 열린 편집기는 옮겨진 초안이 있으면 그 내용을 이어서 쓰고, 되돌린 파일이면 원래 내용으로 바뀐다. 올리는 동안에는 되돌리기를 끈다.
 - [ ] **Step 4:** `npm test` 전체 PASS. 커밋 `feat: 변경 확인과 커밋`.

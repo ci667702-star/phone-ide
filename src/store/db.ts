@@ -9,7 +9,14 @@ export type Draft = {
   baseText: string | null // null = 새 파일
   text: string
 }
-export type SavedWorkspace = { repo: string; branch: string; defaultBranch: string; tree: Tree }
+export type SavedWorkspace = {
+  repo: string
+  branch: string
+  defaultBranch: string
+  /** 앱이 만든 브랜치가 갈라져 나온 브랜치. PR은 여기로 보낸다 */
+  base?: string
+  tree: Tree
+}
 
 interface Schema extends DBSchema {
   token: { key: string; value: string }

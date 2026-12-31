@@ -289,6 +289,17 @@
   color: var(--paper);
 }
 
+/* 어디로 보내는지는 버튼의 설명이라 버튼 쪽에 붙인다 */
+.changes .pull-request-target {
+  margin-top: 16px;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.changes .pull-request-target + .primary {
+  margin-top: 8px;
+}
+
 .pull-request a {
   display: inline-flex;
   align-items: center;

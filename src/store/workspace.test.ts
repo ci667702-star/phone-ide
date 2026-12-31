@@ -57,6 +57,18 @@ describe('openWorkspace', () => {
     expect(await getWorkspace('me/apco', 'main')).toEqual(first)
   })
 
+  test('초안 없이 다시 열어도, 어느 브랜치에서 갈라져 나왔는지는 잊지 않는다', async () => {
+    await saveWorkspace({ ...(await openWorkspace(gh, repo, 'dev')), base: 'main' })
+    gh.moveBranch('me/apco', 'dev', { 'A.java': '이어서 고침' })
+    expect(await openWorkspace(gh, repo, 'dev')).toEqual({
+      repo: 'me/apco',
+      branch: 'dev',
+      defaultBranch: 'main',
+      base: 'main',
+      tree: await gh.loadTree('me/apco', 'dev'),
+    })
+  })
+
   test('초안 없이 인터넷이 끊기면 저장된 작업 공간을 연다', async () => {
     const main = await visit('main')
     gh.failWith(new NetworkError())

@@ -40,6 +40,8 @@ export async function commitDrafts(
   return {
     ...ws,
     branch,
+    // 앱이 만든 브랜치는 그때쯤 합쳐지고 지워졌을 수 있어, 거기서 또 만든 브랜치는 처음 갈라져 나온 곳을 이어받는다
+    base: target.kind === 'new' ? (ws.base ?? ws.branch) : ws.base,
     tree: {
       ...ws.tree,
       headSha: commit.sha,

@@ -197,16 +197,18 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     landed.current = null
     await onCommitted(next)
     const { repo, branch, defaultBranch } = next
+    // 어디서 갈라져 나왔는지 모르거나 그 이름으로 다시 만든 브랜치면 기본 브랜치로 보낸다
+    const base = next.base && next.base !== branch ? next.base : defaultBranch
     unconfirmed.current.clear()
     setMessage('')
     setPicked(null)
     setTypedName(null)
     suggestName()
     setOffer((last) => {
-      if (branch === defaultBranch) return null
+      if (branch === base) return null
       // 같은 브랜치에 이어서 올린 커밋은 그 브랜치의 PR에 들어간다. 새로 만든 브랜치는 이름이 같아도 다른 브랜치다
       const same = !isNew && last?.head === branch ? last : null
-      return { repo, head: branch, base: defaultBranch, title, url: same?.url, refused: same?.refused }
+      return { repo, head: branch, base, title, url: same?.url, refused: same?.refused }
     })
     finish({ kind: 'committed', branch })
   }

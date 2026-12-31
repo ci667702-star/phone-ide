@@ -211,6 +211,7 @@ describe('commitDrafts', () => {
       repo: 'me/app',
       branch: 'phone/x',
       defaultBranch: 'main',
+      base: 'main',
       tree: {
         headSha: 'newcommit',
         treeSha: 'newtree',
@@ -224,6 +225,16 @@ describe('commitDrafts', () => {
       },
     })
     expect({ ws, two }).toEqual(before)
+  })
+
+  it.each([
+    ['새 브랜치는 어느 브랜치에서 갈라져 나왔는지 기억한다', { branch: 'dev' }, toNew, 'dev'],
+    ['앱이 만든 브랜치에서 또 만들면 그 브랜치의 것을 이어받는다', { branch: 'phone/a', base: 'dev' }, toNew, 'dev'],
+    ['지금 브랜치에 커밋하면 그대로다', { branch: 'phone/a', base: 'dev' }, toCurrent, 'dev'],
+    ['모르던 브랜치는 지금 브랜치에 커밋해도 모른다', { branch: 'dev' }, toCurrent, undefined],
+  ])('%s', async (_, from, target, base) => {
+    const { gh } = fakeGitHub()
+    expect((await commitDrafts(gh, { ...ws, ...from }, two, 'm', target)).base).toBe(base)
   })
 })
 

@@ -258,9 +258,13 @@ function CommitForm({ branch, hasChanges, commit }: { branch: string; hasChanges
               PR 보기
             </a>
           ) : (
-            <button type="button" className="primary" disabled={locked} onClick={() => commit.openPullRequest(offer)}>
-              PR 만들기
-            </button>
+            <>
+              {/* PR은 만들자마자 남에게 보이므로, 어디로 가는지 누르기 전에 알 수 있어야 한다 */}
+              <p className="pull-request-target">{`${offer.head} → ${offer.base}`}</p>
+              <button type="button" className="primary" disabled={locked} onClick={() => commit.openPullRequest(offer)}>
+                PR 만들기
+              </button>
+            </>
           )}
           {offer.failure && !busy && (
             <Notice

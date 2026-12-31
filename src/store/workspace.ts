@@ -13,7 +13,7 @@ export async function openWorkspace(
   const saved = await getWorkspace(repo, branch)
   if (saved && (await listDrafts(repo, branch)).length > 0) return saved
   try {
-    return { repo, branch, defaultBranch, tree: await gh.loadTree(repo, branch) }
+    return { repo, branch, defaultBranch, base: saved?.base, tree: await gh.loadTree(repo, branch) }
   } catch (e) {
     if (saved && e instanceof NetworkError) return saved
     throw e

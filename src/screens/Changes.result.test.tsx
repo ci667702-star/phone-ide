@@ -28,6 +28,7 @@ import {
   openChanges,
   PR_REFUSED,
   readyToCommit,
+  restartApp,
   sent,
   settle,
   tap,
@@ -170,6 +171,7 @@ describe('PR', () => {
 
   test('기본 브랜치로 보내는 PR을 만들고 링크를 보여준다', async () => {
     await commit()
+    expect(screen.getByText('feat/a → main')).toBeTruthy()
     await tap('PR 만들기')
     const link = await screen.findByRole<HTMLAnchorElement>('link', { name: 'PR 보기' })
     expect(link.href).toBe('https://github.com/me/apco/pull/1')
@@ -228,6 +230,54 @@ describe('PR', () => {
     await committedTo('feat/a')
     expect(await onGitHub('feat/a', A)).toEqual(text(`${editedA.text}// 하나 더`))
   }
+
+  test('갈라져 나온 브랜치로 보낸다. 앱이 만든 브랜치에서 또 만들어도, 껐다 켜도 같은 곳이다', async () => {
+    await readyToCommit({ branch: 'dev' })
+    await fill(newBranch(), 'feat/a')
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(screen.getByText('feat/a → dev')).toBeTruthy()
+
+    // 고친 것이 없는 채로 껐다 켜면 브랜치를 깃허브에서 다시 읽는다
+    restartApp()
+    await commitMore()
+    expect(screen.getByText('feat/a → dev')).toBeTruthy()
+
+    // feat/a는 그때쯤 합쳐지고 지워졌을 수 있다
+    await closeChanges()
+    type(await editorWith(`${editedA.text}// 하나 더`), ', 또 하나')
+    leavePage()
+    restartApp()
+    await openChanges('변경 1')
+    await fill(message(), '또 하나')
+    await fill(newBranch(), 'feat/b')
+    await user.click(commitButton())
+    await committedTo('feat/b')
+    expect(screen.getByText('feat/b → dev')).toBeTruthy()
+    await tap('PR 만들기')
+    await screen.findByRole('link', { name: 'PR 보기' })
+    expect(sent('POST pulls').map(([, , body]) => body)).toEqual([{ title: '또 하나', head: 'feat/b', base: 'dev' }])
+  })
+
+  test('어디서 갈라져 나왔는지 모르는 브랜치는 기본 브랜치로 보낸다', async () => {
+    await readyToCommit({ branch: 'phone/x' })
+    await user.click(commitButton())
+    await committedTo('phone/x')
+    expect(screen.getByText('phone/x → main')).toBeTruthy()
+  })
+
+  test.each([
+    ['기본 브랜치로 보낸다', 'dev', 'dev → main'],
+    ['기본 브랜치이기도 하면 만들지 않는다', 'main', null],
+  ])('자기 자신으로는 보내지 않는다. 갈라져 나온 브랜치가 지워져 그 이름으로 다시 만들면 %s', async (_, base, shown) => {
+    await readyToCommit({ branch: 'phone/x', base })
+    gh.moveBranch('me/apco', base, null)
+    await fill(newBranch(), base)
+    await user.click(commitButton())
+    await committedTo(base)
+    expect(screen.queryByText(/ → /)?.textContent ?? null).toBe(shown)
+    expect(button('PR 만들기') !== null).toBe(shown !== null)
+  })
 
   test('같은 브랜치에 이어서 커밋하면 PR 링크가 그대로 있다', async () => {
     await commit()

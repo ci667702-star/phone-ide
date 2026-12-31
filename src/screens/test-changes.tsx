@@ -56,24 +56,33 @@ afterEach(() => {
 
 export type StoredDraft = Pick<Draft, 'path' | 'baseText' | 'text'> & Partial<Draft>
 
-type Phone = { branch?: string; open?: string; drafts?: StoredDraft[] }
+type Phone = { branch?: string; base?: string; open?: string; drafts?: StoredDraft[] }
 
 /** me/apco를 연 적이 있는 폰. open은 마지막에 열었던 파일이다 */
-export async function usedPhone({ branch = 'main', open, drafts = [] }: Phone = {}) {
+export async function usedPhone({ branch = 'main', base, open, drafts = [] }: Phone = {}) {
   await setToken('github_pat_good')
-  await saveWorkspace({ repo: 'me/apco', branch, defaultBranch: 'main', tree: await gh.loadTree('me/apco', branch) })
+  await saveWorkspace({ repo: 'me/apco', branch, defaultBranch: 'main', base, tree: await gh.loadTree('me/apco', branch) })
   for (const draft of drafts) await putDraft({ repo: 'me/apco', branch, mode: '100644', ...draft })
   if (open) localStorage.setItem('phone-ide:open', JSON.stringify(['me/apco', open]))
 }
 
-/** usedPhone에서 앱을 연다 */
-export async function openApp(phone?: Phone) {
-  await usedPhone(phone)
-  return render(
+const renderApp = () =>
+  render(
     <StrictMode>
       <App makeGitHub={() => gh} />
     </StrictMode>,
   )
+
+/** usedPhone에서 앱을 연다 */
+export async function openApp(phone?: Phone) {
+  await usedPhone(phone)
+  return renderApp()
+}
+
+/** 앱을 껐다 켠다. 폰에 적어 둔 것만 남는다 */
+export function restartApp() {
+  cleanup()
+  return renderApp()
 }
 
 export const editedA: StoredDraft = { path: A, baseText: 'class A {}\n', text: 'class A { int a; }\n' }
@@ -228,8 +237,8 @@ export async function onGitHub(branch: string, path: string) {
 export const text = (text: string) => ({ kind: 'text', text })
 
 /** A.java를 연 채로 변경 화면에서 메시지까지 적는다 */
-export async function readyToCommit({ branch = 'main', drafts = [editedA] }: { branch?: string; drafts?: StoredDraft[] } = {}) {
-  await openApp({ branch, open: A, drafts })
+export async function readyToCommit({ branch, base, drafts = [editedA] }: Omit<Phone, 'open'> = {}) {
+  await openApp({ branch, base, open: A, drafts })
   const view = await editorWith(drafts.find((draft) => draft.path === A)?.text ?? 'class A {}\n')
   await openChanges()
   await fill(message(), '고침')
