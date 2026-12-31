@@ -108,6 +108,10 @@ describe('커밋', () => {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: editedA.text } })
       await user.click(commitButton())
       await screen.findByText('고친 파일이 없어요')
+      // 적던 메시지는 다시 고치면 돌아온다
+      type(view, '// 다시')
+      leavePage()
+      await findButton('커밋하기')
       await expectOnlyFirstCommit()
     })
 

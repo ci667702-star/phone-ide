@@ -21,6 +21,7 @@ import {
   editorWith,
   files,
   fill,
+  findButton,
   gh,
   intercept,
   leavePage,
@@ -110,7 +111,7 @@ describe('커밋', () => {
 
     test('그 이름으로 폰에 남은 초안이 있으면 요청하지 않는다. 이름의 앞뒤 공백은 지운다', async () => {
       await putDraft({ repo: 'me/apco', branch: 'phone/old', mode: '100644', ...editedB })
-      await readyToCommit()
+      const view = await readyToCommit()
       await fill(newBranch(), '  phone/old ')
       await user.click(commitButton())
       await screen.findByText(NAME_TAKEN)
@@ -121,6 +122,9 @@ describe('커밋', () => {
       await committedTo('phone/new')
       expect(await gh.listBranches('me/apco')).toContain('phone/new')
       // 이름을 적느라 고른 새 브랜치는 이 커밋으로 끝났다. 이어서 고친 것은 같은 브랜치에 올린다
+      type(view, '// 하나 더')
+      leavePage()
+      await findButton('커밋하기')
       expect(toCurrent().checked).toBe(true)
     })
 

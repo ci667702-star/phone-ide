@@ -187,64 +187,75 @@ function hangStyle(text: string) {
 
 function CommitForm({ branch, hasChanges, commit }: { branch: string; hasChanges: boolean; commit: Commit }) {
   const id = useId()
+  const status = useRef<HTMLDivElement>(null)
   const { busy, locked, outcome, offer } = commit
   const canCommit = !locked && hasChanges && commit.message.trim() !== ''
   const badName = outcome?.kind === 'bad-name' && !busy ? outcome.text : null
 
+  // 누른 커밋하기가 사라지면 초점도 사라져, 화면 낭독기가 있던 자리를 잃는다. 결과에서 이어 가게 한다
+  useLayoutEffect(() => {
+    if (!hasChanges && document.activeElement === document.body) status.current!.focus()
+  }, [hasChanges])
+
   return (
     <div className="commit-form">
-      <label htmlFor={`${id}-message`}>커밋 메시지</label>
-      <textarea
-        id={`${id}-message`}
-        rows={3}
-        disabled={locked}
-        value={commit.message}
-        onChange={(event) => commit.setMessage(event.target.value)}
-      />
-      <div role="radiogroup" aria-labelledby={`${id}-branch`}>
-        <p id={`${id}-branch`}>커밋할 브랜치</p>
-        <label>
-          <input
-            type="radio"
-            name={`${id}-target`}
+      {/* 보낼 것이 없으면 커밋의 결과가 맨 앞에 온다 */}
+      {hasChanges && (
+        <>
+          <label htmlFor={`${id}-message`}>커밋 메시지</label>
+          <textarea
+            id={`${id}-message`}
+            rows={3}
             disabled={locked}
-            checked={commit.target === 'new'}
-            onChange={() => commit.setTarget('new')}
+            value={commit.message}
+            onChange={(event) => commit.setMessage(event.target.value)}
           />
-          새 브랜치
-        </label>
-        <input
-          type="text"
-          aria-label="새 브랜치 이름"
-          aria-describedby={badName ? `${id}-bad-name` : undefined}
-          autoCapitalize="none"
-          autoCorrect="off"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={locked}
-          value={commit.newBranch}
-          onChange={(event) => commit.setNewBranch(event.target.value)}
-        />
-        {badName && (
-          <p id={`${id}-bad-name`} role="alert">
-            {badName}
-          </p>
-        )}
-        <label>
-          <input
-            type="radio"
-            name={`${id}-target`}
-            disabled={locked}
-            checked={commit.target === 'current'}
-            onChange={() => commit.setTarget('current')}
-          />
-          {`지금 브랜치에 바로 (${branch})`}
-        </label>
-      </div>
-      <button type="button" className="commit" disabled={!canCommit} onClick={commit.commit}>
-        커밋하기
-      </button>
-      <div role="status">
+          <div role="radiogroup" aria-labelledby={`${id}-branch`}>
+            <p id={`${id}-branch`}>커밋할 브랜치</p>
+            <label>
+              <input
+                type="radio"
+                name={`${id}-target`}
+                disabled={locked}
+                checked={commit.target === 'new'}
+                onChange={() => commit.setTarget('new')}
+              />
+              새 브랜치
+            </label>
+            <input
+              type="text"
+              aria-label="새 브랜치 이름"
+              aria-describedby={badName ? `${id}-bad-name` : undefined}
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={locked}
+              value={commit.newBranch}
+              onChange={(event) => commit.setNewBranch(event.target.value)}
+            />
+            {badName && (
+              <p id={`${id}-bad-name`} role="alert">
+                {badName}
+              </p>
+            )}
+            <label>
+              <input
+                type="radio"
+                name={`${id}-target`}
+                disabled={locked}
+                checked={commit.target === 'current'}
+                onChange={() => commit.setTarget('current')}
+              />
+              {`지금 브랜치에 바로 (${branch})`}
+            </label>
+          </div>
+          <button type="button" className="commit" disabled={!canCommit} onClick={commit.commit}>
+            커밋하기
+          </button>
+        </>
+      )}
+      <div role="status" tabIndex={-1} ref={status}>
         {busy === 'commit' && <p>올리는 중이에요</p>}
         {busy === 'pr' && <p>PR을 만드는 중이에요</p>}
         {!busy && outcome?.kind === 'committed' && <p>{`${outcome.branch} 브랜치에 커밋했어요`}</p>}

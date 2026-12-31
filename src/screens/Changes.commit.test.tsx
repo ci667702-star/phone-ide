@@ -10,6 +10,7 @@ import {
   button,
   change,
   changedNames,
+  changes,
   changesScreen,
   closeChanges,
   commitButton,
@@ -51,6 +52,13 @@ import {
   whileReading,
 } from './test-changes'
 
+/** 보낼 것이 없으면 적거나 고를 것도 없다 */
+function expectNoFields() {
+  expect(changes().queryAllByRole('textbox')).toEqual([])
+  expect(changes().queryByRole('radiogroup')).toBeNull()
+  expect(button('커밋하기')).toBeNull()
+}
+
 describe('커밋', () => {
   test('기본은 새 브랜치다. 지금 시각으로 지은 이름이 채워져 있다', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 30, 14, 5) })
@@ -67,17 +75,14 @@ describe('커밋', () => {
     expect(sent('POST git/commits').map(([, , body]) => (body as { message: string }).message)).toEqual(['고침'])
   })
 
-  test('커밋이 끝나면 칸을 비우고, 다음 커밋은 같은 브랜치로 잡아 둔다', async () => {
+  test('커밋이 끝나면 결과만 남긴다. 이어서 고치면 빈 칸이 돌아오고 같은 브랜치로 잡혀 있다', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 30, 14, 5) })
     const view = await readyToCommit()
     await user.click(commitButton())
     await committedTo('phone/20261230-1405')
     await screen.findByText('고친 파일이 없어요')
-    expect(message().value).toBe('')
-    expect(commitButton().disabled).toBe(true)
-    // 같은 분에 또 커밋해도 이름이 겹치지 않는다
-    expect(newBranch().value).toBe('phone/20261230-1405-2')
-    expect(screen.getByRole<HTMLInputElement>('radio', { name: '지금 브랜치에 바로 (phone/20261230-1405)' }).checked).toBe(true)
+    expectNoFields()
+    expect(button('PR 만들기')).not.toBeNull()
 
     // 커밋한 파일의 ●는 사라지고 목록은 새 브랜치를 보여준다
     await closeChanges()
@@ -92,13 +97,62 @@ describe('커밋', () => {
     type(view, '// 하나 더\n')
     leavePage()
     await openChanges('변경 1')
+    expect(message().value).toBe('')
+    expect(commitButton().disabled).toBe(true)
+    // 같은 분에 또 커밋해도 이름이 겹치지 않는다
+    expect(newBranch().value).toBe('phone/20261230-1405-2')
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: '지금 브랜치에 바로 (phone/20261230-1405)' }).checked).toBe(true)
     await fill(message(), '하나 더')
     vi.setSystemTime(new Date(2026, 11, 30, 14, 9))
     await user.click(commitButton())
     await waitFor(() => expect(sent('PATCH git/refs/heads/phone/20261230-1405')).toHaveLength(1))
     await screen.findByText('고친 파일이 없어요')
     expect(await onGitHub('phone/20261230-1405', A)).toEqual(text(`${editedA.text}// 하나 더\n`))
+    // 화면을 닫지 않고 칸이 돌아와도 이름은 새로 지은 것이다
+    type(view, '// 또 하나')
+    leavePage()
+    await findButton('커밋하기')
     expect(newBranch().value).toBe('phone/20261230-1409')
+  })
+
+  test('커밋하기가 사라져도, 화면 낭독기는 결과를 읽고 거기서 이어 간다', async () => {
+    await readyToCommit()
+    await fill(newBranch(), 'feat/a')
+    const release = hold('POST git/refs')
+    await user.click(commitButton())
+    await screen.findByText('올리는 중이에요')
+    const status = changes().getByRole('status')
+    release()
+    await committedTo('feat/a')
+    // 있던 자리의 글이 바뀌어야 읽어 준다. 새로 생긴 자리의 글은 읽지 않는 것이 많다
+    expect(changes().getByRole('status')).toBe(status)
+    expect(status.textContent).toBe('feat/a 브랜치에 커밋했어요')
+    expect(document.activeElement).toBe(status)
+  })
+
+  test('커밋하는 사이 초점을 다른 곳에 두었으면 옮기지 않는다', async () => {
+    await readyToCommit()
+    await fill(newBranch(), 'feat/a')
+    const release = hold('POST git/refs')
+    await user.click(commitButton())
+    const close = changes().getByRole('button', { name: '닫기' })
+    act(() => close.focus())
+    release()
+    await committedTo('feat/a')
+    expect(document.activeElement).toBe(close)
+  })
+
+  test('메시지를 적는 사이 고친 파일을 다시 읽어도 칸과 커서는 그대로다', async () => {
+    const view = await readyToCommit()
+    const field = message()
+    field.setSelectionRange(1, 1)
+    type(view, '// 마지막 글자')
+    leavePage()
+    await waitFor(() => expect(diffOf('A.java')).toContain('2+// 마지막 글자'))
+    expect(message()).toBe(field)
+    expect(document.activeElement).toBe(field)
+    await user.keyboard('쳐')
+    expect(field.value).toBe('고쳐침')
   })
 
   test('화면을 열 때마다 이름을 지금 시각으로 다시 짓지만, 직접 고친 이름은 그대로 둔다', async () => {
@@ -144,17 +198,25 @@ describe('커밋', () => {
     expect(await onGitHub('phone/x', A)).toEqual(text('class A {}\n'))
   })
 
-  test('메시지가 비었거나 변경이 없으면 커밋 버튼이 꺼진다', async () => {
-    await openApp({ drafts: [editedA] })
+  test('메시지가 비었으면 커밋 버튼이 꺼진다. 변경이 없어지면 칸도 사라지고, 다시 고치면 적던 대로 돌아온다', async () => {
+    await openApp({ open: A, drafts: [editedA] })
     await openChanges()
     expect(commitButton().disabled).toBe(true)
     await fill(message(), ' \n ')
     expect(commitButton().disabled).toBe(true)
     await fill(message(), '고침')
     expect(commitButton().disabled).toBe(false)
+    await fill(newBranch(), 'feat/a')
     await discard('A.java')
     await screen.findByText('고친 파일이 없어요')
-    expect(commitButton().disabled).toBe(true)
+    expectNoFields()
+    await closeChanges()
+
+    type(await editorWith('class A {}\n'), '// 다시')
+    leavePage()
+    await openChanges()
+    expect(message().value).toBe('고침')
+    expect(newBranch().value).toBe('feat/a')
   })
 
   test('메시지의 앞뒤 공백은 지운다', async () => {
@@ -230,7 +292,11 @@ describe('커밋', () => {
     await settle()
     expect(request).not.toHaveBeenCalled()
     expect(alerts()).toEqual([])
-    expect(message().value).toBe('고침')
+    expectNoFields()
+    // 적던 메시지는 다시 고치면 돌아온다
+    type(view, '// 다시')
+    leavePage()
+    await waitFor(() => expect(message().value).toBe('고침'))
   })
 
   test('되돌리기를 누르고 바로 커밋해도 버린 내용은 올라가지 않는다', async () => {
