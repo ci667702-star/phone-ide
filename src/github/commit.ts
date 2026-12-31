@@ -49,11 +49,14 @@ export async function commitDrafts(
   }
 }
 
+/** ref를 만들거나 옮기기를 깃허브가 거절했는지. 문서에는 409도 있다 */
+const isRefusal = (e: unknown): e is ApiError => e instanceof ApiError && [409, 422].includes(e.status)
+
 async function createRef(gh: GitHub, git: string, branch: string, sha: string) {
   try {
     await gh.request('POST', `${git}/refs`, { ref: `refs/heads/${branch}`, sha })
   } catch (e) {
-    if (e instanceof ApiError && e.status === 422) {
+    if (isRefusal(e)) {
       if (e.message === 'Reference already exists') throw new BranchExistsError(e.message)
       throw new BranchRejectedError(e.message)
     }
@@ -65,7 +68,7 @@ async function updateRef(gh: GitHub, git: string, branch: string, sha: string) {
   try {
     await gh.request('PATCH', `${git}/refs/${refPath(branch)}`, { sha, force: false })
   } catch (e) {
-    if (e instanceof ApiError && e.status === 422) {
+    if (isRefusal(e)) {
       if (e.message === 'Update is not a fast forward') throw new ConflictError(e.message)
       throw new BranchRejectedError(e.message)
     }

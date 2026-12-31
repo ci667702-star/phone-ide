@@ -146,6 +146,21 @@ describe('commitDrafts', () => {
     await expect(result).rejects.toThrow('Reference name is not valid')
   })
 
+  // 깃허브 문서에는 ref를 만들거나 옮기기를 거절하는 답으로 409도 나온다
+  it('새 브랜치를 409로 거절해도 422일 때와 같다', async () => {
+    const refusedWith = (message: string) =>
+      commitDrafts(fakeGitHub(failOn('POST', '/git/refs', new ApiError(409, message))).gh, ws, two, 'm', toNew)
+    await expect(refusedWith('Reference already exists')).rejects.toBeInstanceOf(BranchExistsError)
+    await expect(refusedWith('Conflict')).rejects.toBeInstanceOf(BranchRejectedError)
+  })
+
+  it('지금 브랜치를 409로 거절해도 422일 때와 같다', async () => {
+    const refusedWith = (message: string) =>
+      commitDrafts(fakeGitHub(failOn('PATCH', '/git/refs/', new ApiError(409, message))).gh, ws, two, 'm', toCurrent)
+    await expect(refusedWith('Update is not a fast forward')).rejects.toBeInstanceOf(ConflictError)
+    await expect(refusedWith('Conflict')).rejects.toBeInstanceOf(BranchRejectedError)
+  })
+
   it.each([
     ['POST', toNew, new ApiError(403, 'Reference already exists')],
     ['PATCH', toCurrent, new ApiError(403, 'Resource not accessible by personal access token')],
