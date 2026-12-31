@@ -7,13 +7,17 @@ import {
   alerts,
   BAD_TOKEN,
   breakStorage,
+  comeFromAnotherPage,
   connect,
   deferred,
+  type Deferred,
+  editorWith,
   expectSaved,
   gh,
   listIsOpen,
   openApp,
   openFile,
+  pressBack,
   search,
   settle,
   tap,
@@ -207,6 +211,22 @@ describe('연결', () => {
     expect(await getToken()).toBeNull()
   })
 
+  test('로그아웃하는 사이에 누른 ✕는 하지 않는다', async () => {
+    await usedPhone()
+    openApp()
+    await openFile(A, 'class A {}\n')
+    await tap('파일 목록')
+    await tap('레포 바꾸기')
+    await screen.findByRole('button', { name: 'me/solo' })
+    const letGo = await holdToken()
+    await tap('로그아웃')
+    await tap('닫기')
+    await settle()
+    expect(screen.queryByRole('textbox', { name: '코드 편집기' })).toBeNull()
+    letGo()
+    await tokenField()
+  })
+
   test.each(['지우기 전에', '지운 뒤에'])('로그아웃하는 사이에 누른 레포는 토큰을 %s 다 읽어도 열지 않는다', async (when) => {
     await usedPhone()
     openApp()
@@ -223,12 +243,67 @@ describe('연결', () => {
     }
     slow.resolve(['main'])
     await settle()
-    expect(listIsOpen()).toBe(false)
+    // 쓰던 작업 공간은 로그아웃이 끝날 때까지 뒤에 숨어 있다
+    expect(screen.queryByRole('searchbox', { name: '파일 이름이나 경로 검색' })).toBeNull()
     letGo()
 
     // 떠난 화면이 뒤에서 바뀌지 않아, 다시 연결하면 하던 대로 레포를 고른다
     await connect()
     await screen.findByRole('heading', { name: '레포 고르기' })
     expect(listIsOpen()).toBe(false)
+  })
+})
+
+describe('편집으로 돌아가기', () => {
+  test.each([
+    ['처음 연결할 때', () => openApp()],
+    [
+      '열기도 전에 토큰이 만료됐을 때',
+      async () => {
+        await usedPhone()
+        gh.failWith(new AuthError())
+        openApp()
+      },
+    ],
+    [
+      '로그아웃했을 때',
+      async () => {
+        await usedPhone()
+        openApp()
+        await openFile(A, 'class A {}\n')
+        await tap('파일 목록')
+        await tap('레포 바꾸기')
+        await tap('로그아웃')
+      },
+    ],
+  ])('돌아갈 편집이 없으면 버튼도 없고, 뒤로 가기는 앱을 나간다: %s', async (_, arrive) => {
+    await comeFromAnotherPage()
+    await arrive()
+    await tokenField()
+    expect(screen.queryByRole('button', { name: '편집으로 돌아가기' })).toBeNull()
+    expect(await pressBack()).toBe(true)
+  })
+
+  test.each([
+    ['맞다고', (slow: Deferred<Repo[]>) => slow.resolve([{ fullName: 'me/apco', defaultBranch: 'main', private: true }])],
+    ['틀렸다고', (slow: Deferred<Repo[]>) => slow.reject(new AuthError())],
+  ])('토큰을 확인하는 사이에 돌아가면, 늦게 %s 나와도 아무것도 바꾸지 않는다', async (_, finish) => {
+    await usedPhone()
+    openApp()
+    const view = await openFile(A, 'class A {}\n')
+    gh.failWith(new AuthError())
+    await tap('파일 목록')
+    await tap('레포 바꾸기')
+    gh.failWith(null)
+    const slow = deferred<Repo[]>()
+    vi.spyOn(gh, 'listRepos').mockReturnValueOnce(slow.promise)
+    await connect('github_pat_new')
+    await screen.findByText('확인하는 중이에요')
+    await tap('편집으로 돌아가기')
+    type(view, '// 이어서')
+    finish(slow)
+    await settle()
+    expect(await editorWith('class A {}\n// 이어서')).toBe(view)
+    expect(await getToken()).toBe(TOKEN)
   })
 })

@@ -10,6 +10,7 @@ import type { DraftSession } from '../store/session'
 import { newPathError, rememberOpenFile } from '../store/workspace'
 import { FileList, fileName, Unsynced } from './FileList'
 import { errorText, Notice } from './Notice'
+import { useBackToClose } from './useBackToClose'
 import { useLatestJob } from './useLatestJob'
 
 type Content = { path: string; mode: string; baseText: string | null; text: string }
@@ -22,7 +23,7 @@ interface WorkspaceProps {
   session: DraftSession
   /** 이어서 열 파일. null이면 목록부터 보여준다 */
   initialPath: string | null
-  /** 연결 화면이 떠 있는 동안 true. 편집기와 저장 전 글자를 잃지 않게, 없애지 않고 숨긴다 */
+  /** 연결 화면이나 레포 화면이 떠 있는 동안 true. 편집기와 저장 전 글자를 잃지 않게, 없애지 않고 숨긴다 */
   hidden: boolean
   onAuthError(): void
   onChangeRepo(): void
@@ -194,19 +195,20 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     void flush()
   }
 
-  function closeList() {
+  const closeList = useBackToClose(listOpen && file !== null, () => {
     // 열린 파일이 없으면 목록 뒤에 보여줄 것이 없다
     if (!file) return
     cancelOpening()
     setListOpen(false)
-  }
+  })
 
   async function changeRepo() {
     const isStale = cancelOpening()
     const saved = await flush()
     if (isStale()) return
+    // 저장하지 못했거나 레포를 바꾸지 않고 돌아오면, 열려 있던 파일을 보여준다
+    setListOpen(file === null)
     if (saved) onChangeRepo()
-    else setListOpen(false)
   }
 
   const loading = opening && <p role="status">불러오는 중이에요</p>

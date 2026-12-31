@@ -3,6 +3,7 @@ import { AuthError, type GitHub, type Repo } from '../github/client'
 import type { SavedWorkspace } from '../store/db'
 import { openWorkspace } from '../store/workspace'
 import { errorText, Notice } from './Notice'
+import { useBackToClose } from './useBackToClose'
 import { useLatestJob } from './useLatestJob'
 
 interface RepoPickerProps {
@@ -14,9 +15,11 @@ interface RepoPickerProps {
   onOpen(workspace: SavedWorkspace): void
   onAuthError(): void
   onLogout(): Promise<void>
+  /** 레포를 바꾸지 않고 하던 편집으로 돌아간다. 돌아갈 편집이 없으면 없다 */
+  onClose?(): void
 }
 
-export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, onLogout }: RepoPickerProps) {
+export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, onLogout, onClose }: RepoPickerProps) {
   const startJob = useLatestJob()
   // 로그아웃하는 동안 누른 것은 하지 않는다. 떠난 뒤에 끝나면 다음 화면을 바꿔 버린다
   const leaving = useRef(false)
@@ -75,6 +78,13 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
       }
     })
 
+  const close = useBackToClose(onClose !== undefined, () => {
+    if (leaving.current) return
+    // 열던 브랜치가 늦게 와서 편집 중인 화면을 바꿔치면 안 된다
+    startJob()
+    onClose?.()
+  })
+
   function backToRepos() {
     startJob()
     setBusy(false)
@@ -88,6 +98,11 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
   return (
     <main className="repo-picker">
       <header>
+        {onClose && (
+          <button type="button" aria-label="닫기" onClick={close}>
+            ✕
+          </button>
+        )}
         <h1>{picked ? picked.repo.fullName : '레포 고르기'}</h1>
         {picked ? (
           <button type="button" onClick={backToRepos}>

@@ -15,6 +15,7 @@ import {
   listIsOpen,
   openApp,
   openFile,
+  pressBack,
   settle,
   tap,
   tapOnceDrawn,
@@ -114,6 +115,21 @@ describe('파일 열기', () => {
     await settle()
     expect(await editorWith('class A {}\n')).toBe(view)
     expect(listIsOpen()).toBe(false)
+  })
+
+  test('폰의 뒤로 가기로 목록을 닫아도 여는 중이던 파일은 열지 않는다', async () => {
+    await usedPhone()
+    openApp()
+    const view = await openFile(A, 'class A {}\n')
+    const slow = deferred<FileResult>()
+    vi.spyOn(gh, 'readFile').mockReturnValueOnce(slow.promise)
+    await tap('파일 목록')
+    await tap(/B\.java/)
+    await pressBack()
+    expect(listIsOpen()).toBe(false)
+    slow.resolve({ kind: 'text', text: 'class B {}\n' })
+    await settle()
+    expect(await editorWith('class A {}\n')).toBe(view)
   })
 
   test('이미 열린 파일을 누르면 목록만 닫는다. 인터넷이 없어도 된다', async () => {

@@ -7,7 +7,8 @@ import { UpdateNotice } from './UpdateNotice'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {/* 앱 위에 둔다. 아래에 두면 기호줄과 화면 키보드 사이에 끼어든다 */}
     <UpdateNotice beforeReload={flushAutosaves} />
+    <App />
   </StrictMode>,
 )

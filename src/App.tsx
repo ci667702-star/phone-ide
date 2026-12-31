@@ -3,6 +3,7 @@ import { ApiError, AuthError, createGitHub, type GitHub, type Repo } from './git
 import { Connect } from './screens/Connect'
 import { errorText, Notice } from './screens/Notice'
 import { RepoPicker } from './screens/RepoPicker'
+import { useAppHeight } from './screens/useAppHeight'
 import { useLatestJob } from './screens/useLatestJob'
 import { Workspace } from './screens/Workspace'
 import { clearToken, getLastWorkspace, getToken, type SavedWorkspace } from './store/db'
@@ -12,7 +13,10 @@ import { lastOpenFile, openWorkspace } from './store/workspace'
 type Place =
   | { at: 'start'; error?: unknown }
   | { at: 'repos'; repos: Repo[] | null; message?: string }
-  | { at: 'workspace'; session: DraftSession; initialPath: string | null }
+  | { at: 'workspace' }
+
+/** 열어 둔 작업 공간. 새로 열면 key가 바뀌어, 앞의 화면이 이어지지 않는다 */
+type Opened = { key: number; session: DraftSession; initialPath: string | null }
 
 /** 마지막 작업 공간을 연다. 연 적이 없으면 null을, 브랜치가 없어졌으면 사용자에게 알릴 말을 돌려준다 */
 async function openLast(gh: GitHub): Promise<SavedWorkspace | string | null> {
@@ -28,9 +32,12 @@ async function openLast(gh: GitHub): Promise<SavedWorkspace | string | null> {
 }
 
 export function App({ makeGitHub = createGitHub }: { makeGitHub?: (token: string) => GitHub }) {
+  useAppHeight()
   const startJob = useLatestJob()
   const [gh, setGh] = useState<GitHub | null>(null)
   const [place, setPlace] = useState<Place>({ at: 'start' })
+  // 레포를 바꾸는 동안에도 남겨 둔다. 바꾸지 않으면 하던 편집으로 돌아간다
+  const [opened, setOpened] = useState<Opened | null>(null)
   // 연결 화면은 하던 곳 위에 띄운다. 새 토큰을 받으면 하던 곳으로 돌아간다
   const [asking, setAsking] = useState<'first' | 'expired' | null>(null)
 
@@ -61,7 +68,9 @@ export function App({ makeGitHub = createGitHub }: { makeGitHub?: (token: string
   }
 
   function enter(workspace: SavedWorkspace, initialPath: string | null) {
-    setPlace({ at: 'workspace', session: createDraftSession(workspace), initialPath })
+    const session = createDraftSession(workspace)
+    setOpened((last) => ({ key: (last?.key ?? 0) + 1, session, initialPath }))
+    setPlace({ at: 'workspace' })
   }
 
   function onConnected(gh: GitHub, repos: Repo[]) {
@@ -74,25 +83,35 @@ export function App({ makeGitHub = createGitHub }: { makeGitHub?: (token: string
   async function logout() {
     await clearToken()
     setGh(null)
+    setOpened(null)
     setAsking('first')
+  }
+
+  function backToEditing() {
+    setAsking(null)
+    setPlace({ at: 'workspace' })
   }
 
   const pickRepo = () => setPlace({ at: 'repos', repos: null })
   const onAuthError = () => setAsking('expired')
+  const onClose = opened ? backToEditing : undefined
 
   return (
     <>
-      {gh && place.at === 'workspace' && (
+      {gh && opened && (
         <Workspace
+          key={opened.key}
           gh={gh}
-          session={place.session}
-          initialPath={place.initialPath}
-          hidden={asking !== null}
+          session={opened.session}
+          initialPath={opened.initialPath}
+          hidden={asking !== null || place.at !== 'workspace'}
           onAuthError={onAuthError}
           onChangeRepo={pickRepo}
         />
       )}
-      {asking && <Connect makeGitHub={makeGitHub} expired={asking === 'expired'} onConnected={onConnected} />}
+      {asking && (
+        <Connect makeGitHub={makeGitHub} expired={asking === 'expired'} onConnected={onConnected} onClose={onClose} />
+      )}
       {!asking && gh && place.at === 'repos' && (
         <RepoPicker
           gh={gh}
@@ -101,6 +120,7 @@ export function App({ makeGitHub = createGitHub }: { makeGitHub?: (token: string
           onOpen={(workspace) => enter(workspace, null)}
           onAuthError={onAuthError}
           onLogout={logout}
+          onClose={onClose}
         />
       )}
       {!asking && place.at === 'start' && (

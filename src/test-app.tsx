@@ -129,6 +129,25 @@ export function type(view: EditorView, text: string) {
 /** 다른 앱으로 넘어간다. 자동 저장이 기다리지 않고 저장한다 */
 export const leavePage = () => window.dispatchEvent(new Event('pagehide'))
 
+const OUTSIDE = '앱을 열기 전의 페이지'
+
+/** 다른 페이지에서 앱으로 온 폰. openApp보다 먼저 부른다 */
+export async function comeFromAnotherPage() {
+  // 앞 테스트의 화면이 거두던 히스토리 항목이 있으면 끝나기를 기다린다
+  await settle()
+  history.pushState(OUTSIDE, '')
+  history.pushState(null, '')
+}
+
+/** 폰의 뒤로 가기를 누른다. 앱을 나갔으면 true */
+export async function pressBack(): Promise<boolean> {
+  // 사람은 바뀐 화면을 보고 누른다. 그때쯤이면 앱이 닫힌 화면의 히스토리 항목을 거둔 뒤다
+  await settle()
+  history.back()
+  await settle()
+  return history.state === OUTSIDE
+}
+
 /** 이 글자로 시작하는 버튼이 그려진 바로 그때, React가 effect를 실행하기도 전에 누른다 */
 export function tapOnceDrawn(text: string) {
   const observer = new MutationObserver(() => {

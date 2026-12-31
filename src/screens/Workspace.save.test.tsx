@@ -124,7 +124,8 @@ describe('저장 실패', () => {
     await waitFor(() => expect(alerts()).toEqual([]))
     await tap('파일 목록')
     await leave()
-    await waitFor(() => expect(screen.queryByText('A.java', { selector: 'h1' })).toBeNull())
+    // 레포를 바꾸러 가면 편집기는 뒤에 숨어 있다
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'A.java' })).toBeNull())
     await waitFor(async () =>
       expect(await listDrafts('me/apco', 'main')).toContainEqual(
         expect.objectContaining({ path: A, text: 'class A {}\n// 여기에만 있다' }),

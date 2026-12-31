@@ -2,25 +2,73 @@
 
 /* 앱이 동작하는 데 필요한 것만 있다. 모양은 아직 입히지 않았다 */
 
-/* display를 정한 요소도 hidden이면 숨는다 */
-[hidden] {
-  display: none !important;
+:root {
+  /* 화면 맨 아래에 비워 둘 높이. 키보드가 열려 있으면 그 자리는 키보드에 가려 있다 */
+  --safe-bottom: env(safe-area-inset-bottom);
+}
+
+:root[data-keyboard='open'] {
+  --safe-bottom: 0px;
+}
+
+/* 아래로 당겨도 새로고침되지 않게 한다. 어느 쪽을 보는지는 브라우저마다 다르다 */
+html,
+body {
+  overscroll-behavior: none;
 }
 
 body {
   margin: 0;
 }
 
+/* display를 정한 요소도 hidden이면 숨는다 */
+[hidden] {
+  display: none !important;
+}
+
+/* 화면 키보드 위로 보이는 만큼만 차지하는 세로 한 줄. 알림도 이 안에 있어 아무것도 서로 덮지 않는다 */
 #root {
+  position: fixed;
+  top: var(--app-top, 0);
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: var(--app-height, 100dvh);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+/* 페이지는 스크롤되지 않는다. 화면마다 스크롤되는 곳이 따로 있다 */
+main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.connect,
+.start {
+  box-sizing: border-box;
+  padding-bottom: var(--safe-bottom);
+}
+
+/* 목록이 짧으면 그만큼만, 길면 남은 높이에서 스크롤된다 */
+.repo-picker {
+  display: flex;
+  flex-direction: column;
+}
+
+.repos,
+.branches {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--safe-bottom);
 }
 
 .workspace {
   position: relative;
-  flex: 1;
-  min-height: 0;
+  overflow: hidden;
 }
 
 .open-file {
@@ -34,19 +82,28 @@ body {
   min-height: 0;
 }
 
-/* 편집기를 덮는다. 줄만 스크롤되어 오류와 검색 칸은 늘 보인다 */
+.keybar {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  padding-bottom: var(--safe-bottom);
+}
+
+/* 편집기를 덮는다. 줄만 스크롤되어 오류와 검색 칸은 늘 보인다. 키보드 때문에 그럴 자리도 없으면 통째로 스크롤된다 */
 .file-list {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: Canvas;
+  overflow-y: auto;
+  background: var(--paper);
 }
 
 .file-rows {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
+  padding-bottom: var(--safe-bottom);
 }
 
 .file-folder {

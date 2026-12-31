@@ -8,6 +8,7 @@ import {
   alerts,
   B,
   BAD_TOKEN,
+  comeFromAnotherPage,
   connect,
   deferred,
   type Deferred,
@@ -19,6 +20,7 @@ import {
   listIsOpen,
   openApp,
   openFile,
+  pressBack,
   rows,
   search,
   settle,
@@ -53,6 +55,20 @@ test('입력이 멈추면 1초 안에 저장한다', async () => {
   type(await openFile(A, 'class A {}\n'), '// 고침\n')
   await screen.findByRole('img', { name: '커밋 안 됨' }, { timeout: 1000 })
   await expectSaved('class A {}\n// 고침\n')
+})
+
+test('화면 키보드가 열리면 남은 높이에 맞춘다', async () => {
+  const phone = Object.assign(new EventTarget(), { width: 360, height: 740, offsetTop: 0, scale: 1 })
+  vi.stubGlobal('visualViewport', phone)
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+    document.documentElement.removeAttribute('style')
+    document.documentElement.removeAttribute('data-keyboard')
+  })
+  openApp()
+  phone.height = 400
+  phone.dispatchEvent(new Event('resize'))
+  expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('400px')
 })
 
 describe('다시 열기', () => {
@@ -265,6 +281,43 @@ describe('편집 중 토큰 만료', () => {
     await screen.findByRole('button', { name: /A\.java/ })
     expect(alerts()).toEqual([])
     expect(readFile).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['버튼으로', () => tap('편집으로 돌아가기')],
+    ['폰의 뒤로 가기로', pressBack],
+  ])('새 토큰이 없어도 %s 하던 편집으로 돌아간다', async (_, goBack) => {
+    await usedPhone()
+    await comeFromAnotherPage()
+    openApp()
+    const view = await openFile(A, 'class A {}\n')
+    type(view, '// 저장 전')
+    gh.failWith(new AuthError())
+    await openFileExpectingExpiry(B)
+    await goBack()
+    expect(await editorWith('class A {}\n// 저장 전')).toBe(view)
+    expect(listIsOpen()).toBe(false)
+    expect(alerts()).toEqual([])
+    type(view, ' 글자')
+    leavePage()
+    await expectSaved('class A {}\n// 저장 전 글자')
+
+    // 토큰은 그대로 만료돼 있어, 다음에 깃허브가 필요할 때 다시 묻는다
+    await openFileExpectingExpiry(B)
+    await goBack()
+    expect(await editorWith('class A {}\n// 저장 전 글자')).toBe(view)
+    expect(await pressBack()).toBe(true)
+  })
+
+  test('열린 파일이 없었으면 편집으로 돌아가기는 파일 목록으로 간다', async () => {
+    await usedPhone()
+    openApp()
+    await search()
+    gh.failWith(new AuthError())
+    await tap(/A\.java/)
+    await tap('편집으로 돌아가기')
+    await screen.findByRole('button', { name: /A\.java/ })
+    expect(alerts()).toEqual([])
   })
 
   test('새 토큰도 틀리면 작업 공간은 그대로 두고 다시 묻는다', async () => {

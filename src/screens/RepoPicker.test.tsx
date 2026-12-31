@@ -1,3 +1,4 @@
+import { undo } from '@codemirror/commands'
 import { screen, waitFor } from '@testing-library/react'
 import { createFakeGitHub, type FakeGitHub } from '../../dev/fakeGitHub'
 import { ApiError, AuthError, NetworkError, type GitHub } from '../github/client'
@@ -6,14 +7,19 @@ import {
   A,
   alerts,
   BAD_TOKEN,
+  comeFromAnotherPage,
   connect,
   deferred,
   type Deferred,
   editorWith,
+  expectSaved,
   files,
   gh as sharedGh,
+  leavePage,
+  listIsOpen,
   openApp as openSharedApp,
   openFile,
+  pressBack,
   rows,
   search,
   settle,
@@ -224,5 +230,133 @@ describe('레포 고르기', () => {
     expect(rows()).toEqual(['me/other'])
     expect(listRepos).toHaveBeenCalledTimes(1)
     expect(await getToken()).toBe('github_pat_new')
+  })
+})
+
+describe('레포를 바꾸지 않고 돌아가기', () => {
+  /** A.java를 고치다 레포를 바꾸러 간다 */
+  async function leaveEditing({ offline = false } = {}) {
+    const view = await openFile(A, 'class A {}\n')
+    type(view, '// 고침')
+    if (offline) gh.failWith(new NetworkError())
+    await tap('파일 목록')
+    await tap('레포 바꾸기')
+    await screen.findByRole('heading', { name: '레포 고르기' })
+    return view
+  }
+
+  test.each([
+    ['✕로', () => tap('닫기')],
+    ['폰의 뒤로 가기로', pressBack],
+  ])('%s 하던 편집으로 돌아간다. 인터넷이 없어도 된다', async (_, goBack) => {
+    await usedPhone()
+    await comeFromAnotherPage()
+    openApp()
+    const view = await leaveEditing({ offline: true })
+    await screen.findByText('인터넷에 연결할 수 없어요')
+    await goBack()
+    expect(await editorWith('class A {}\n// 고침')).toBe(view)
+    expect(listIsOpen()).toBe(false)
+    expect(alerts()).toEqual([])
+    undo(view)
+    expect(view.state.sliceDoc()).toBe('class A {}\n')
+    type(view, '// 다시 고침')
+    leavePage()
+    await expectSaved('class A {}\n// 다시 고침')
+    expect(await pressBack()).toBe(true)
+  })
+
+  test('열린 파일이 없었으면 파일 목록으로 돌아간다', async () => {
+    await usedPhone()
+    openApp()
+    await tap('레포 바꾸기')
+    await tap('닫기')
+    await screen.findByRole('button', { name: /A\.java/ })
+    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
+  })
+
+  test('브랜치를 여는 중에 돌아가면, 늦게 와도 하던 편집을 바꿔치지 않는다', async () => {
+    await usedPhone()
+    openApp()
+    const view = await leaveEditing()
+    const { loadTree } = gh
+    const slow = deferred<void>()
+    vi.spyOn(gh, 'loadTree').mockImplementationOnce(async (...args) => {
+      await slow.promise
+      return loadTree(...args)
+    })
+    await tap('me/apco')
+    await tap('dev')
+    await tap('닫기')
+    type(view, ', 이어서')
+    slow.resolve()
+    await settle()
+    expect(await editorWith('class A {}\n// 고침, 이어서')).toBe(view)
+    leavePage()
+    await expectSaved('class A {}\n// 고침, 이어서')
+    expect((await getLastWorkspace())?.branch).toBe('main')
+  })
+
+  test.each([
+    ['다른 레포를', ['me/solo'], ['README.md']],
+    ['쓰던 브랜치를 다시', ['me/apco', 'main'], ['●A.java…/example/apco', 'build.gradle', 'gradlew', 'B.java…/example/apco']],
+  ])('%s 고르면 새로 연다. 열려 있던 파일은 따라오지 않는다', async (_, choices, shown) => {
+    await usedPhone()
+    await comeFromAnotherPage()
+    openApp()
+    await leaveEditing()
+    for (const choice of choices) await tap(choice)
+    await waitFor(() => expect(rows()).toEqual(shown))
+    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
+    expect(document.querySelectorAll('.cm-editor')).toHaveLength(0)
+    expect(await pressBack()).toBe(true)
+  })
+
+  test('토큰이 만료돼 연결 화면으로 넘어가도 하던 편집으로 돌아간다', async () => {
+    await usedPhone()
+    await comeFromAnotherPage()
+    openApp()
+    const view = await leaveEditing()
+    gh.failWith(new AuthError())
+    await tap('me/apco')
+    await screen.findByText(BAD_TOKEN)
+    await tap('편집으로 돌아가기')
+    expect(await editorWith('class A {}\n// 고침')).toBe(view)
+    expect(screen.queryByRole('heading', { name: '레포 고르기' })).toBeNull()
+    expect(await pressBack()).toBe(true)
+  })
+
+  test('새 토큰을 받고 레포를 다시 고르다가도 돌아갈 수 있다', async () => {
+    await usedPhone()
+    openApp()
+    const view = await leaveEditing()
+    gh.failWith(new AuthError())
+    await tap('me/apco')
+    gh.failWith(null)
+    await connect('github_pat_new')
+    await screen.findByRole('button', { name: 'me/apco' })
+    await tap('닫기')
+    expect(await editorWith('class A {}\n// 고침')).toBe(view)
+  })
+
+  test.each([
+    ['처음 고를 때', () => connect()],
+    [
+      '로그아웃하고 다시 연결했을 때',
+      async () => {
+        await connect()
+        await tap('me/solo')
+        await tap('레포 바꾸기')
+        await tap('로그아웃')
+        await connect()
+      },
+    ],
+  ])('돌아갈 편집이 없으면 ✕도 없고, 뒤로 가기는 앱을 나간다: %s', async (_, arrive) => {
+    await comeFromAnotherPage()
+    openApp()
+    await arrive()
+    await screen.findByRole('button', { name: 'me/apco' })
+    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
+    expect(await pressBack()).toBe(true)
   })
 })

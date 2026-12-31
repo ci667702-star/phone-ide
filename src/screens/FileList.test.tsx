@@ -6,6 +6,7 @@ import {
   alerts,
   B,
   breakStorage,
+  comeFromAnotherPage,
   editorWith,
   expectSaved,
   files,
@@ -15,6 +16,7 @@ import {
   NOT_SAVED,
   openApp,
   openFile,
+  pressBack,
   rows,
   search,
   settle,
@@ -113,6 +115,42 @@ describe('파일 목록', () => {
     expect(listIsOpen()).toBe(false)
     expect(view.dom.closest('[inert]')).toBeNull()
     expect(await editorWith('class A {}\n')).toBe(view)
+  })
+
+  test('폰의 뒤로 가기는 목록만 닫는다. 목록이 없으면 앱을 나간다', async () => {
+    await usedPhone()
+    await comeFromAnotherPage()
+    openApp()
+    const view = await openFile(A, 'class A {}\n')
+    await tap('파일 목록')
+    expect(await pressBack()).toBe(false)
+    expect(listIsOpen()).toBe(false)
+    expect(await editorWith('class A {}\n')).toBe(view)
+    expect(await pressBack()).toBe(true)
+  })
+
+  test.each([
+    ['✕로', () => tap('닫기')],
+    ['파일을 골라', () => tap(/B\.java/)],
+  ])('%s 닫은 목록은 뒤로 가기에 남지 않는다', async (_, close) => {
+    await usedPhone()
+    await comeFromAnotherPage()
+    openApp()
+    await openFile(A, 'class A {}\n')
+    await tap('파일 목록')
+    expect(history.state).not.toBeNull()
+    await close()
+    await waitFor(() => expect(listIsOpen()).toBe(false))
+    expect(await pressBack()).toBe(true)
+  })
+
+  test('열린 파일이 없으면 목록 뒤에 보여줄 것이 없어, 뒤로 가기는 앱을 나간다', async () => {
+    await usedPhone()
+    await comeFromAnotherPage()
+    openApp()
+    await search()
+    expect(await pressBack()).toBe(true)
+    expect(listIsOpen()).toBe(true)
   })
 
   test('파일이 너무 많은 레포는 일부만 보인다고 알리고 새 파일을 막는다', async () => {
