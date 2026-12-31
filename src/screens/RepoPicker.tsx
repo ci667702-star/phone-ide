@@ -79,6 +79,7 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
     })
 
   const close = useBackToClose(onClose !== undefined, () => {
+    // 토큰을 지우는 잠깐은 닫지 않는다. 편집으로 돌려보내면 곧 편집기가 사라진다
     if (leaving.current) return
     // 열던 브랜치가 늦게 와서 편집 중인 화면을 바꿔치면 안 된다
     startJob()
