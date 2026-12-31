@@ -151,8 +151,8 @@ test('한 번에 두 항목을 뒤로 가면 두 화면을 위에서부터 닫�
   await expectEachPressToCount(app, [])
 })
 
-// jsdom에서는 항목을 거두고 popstate가 오기까지 2~3ms가 걸린다
-describe.each([0, 1, 2, 3, 4, 50])('빨리 누르기: %ims마다', (ms) => {
+// 항목은 30ms 뒤에 거두고, jsdom에서는 popstate가 오기까지 2~3ms가 더 걸린다. 29~33ms는 거두는 중이다
+describe.each([0, 1, 2, 3, 4, 29, 30, 31, 32, 33, 50])('빨리 누르기: %ims마다', (ms) => {
   const pause = () => wait(ms)
 
   test('열고 닫기를 열 번 되풀이해도 한 번에 나간다', async () => {
@@ -260,6 +260,40 @@ describe.each([1, 5, 15])('누른 뒤로 가기가 %ims 뒤에 닿는다', (arri
     // 남은 화면은 뒤로 가기 한 번에 하나씩 닫힌다
     await expectEachPressToCount(app, app.shown())
   })
+})
+
+/** 느린 폰. 앱이 부른 go()가 ms 뒤에야 움직여, 그사이에 화면이 더 바뀐다 */
+function slowDownGo(ms: number) {
+  const go = history.go.bind(history)
+  return vi.spyOn(history, 'go').mockImplementation((delta) => void setTimeout(() => go(delta), ms))
+}
+
+test('항목을 거두는 이동이 끝나기 전에 열린 화면은, 끝난 뒤에 쌓는다', async () => {
+  const app = openApp()
+  app.show('목록')
+  await settled()
+  const slow = slowDownGo(100)
+  app.show()
+  await wait(50)
+  app.show('목록', '변경')
+  await wait(100)
+  // 여기부터의 뒤로 가기는 늦추지 않는다
+  slow.mockRestore()
+  await expectEachPressToCount(app, ['목록', '변경'])
+})
+
+test('항목을 거두는 이동이 끝나기 전에는 또 거두지 않는다', async () => {
+  const app = openApp()
+  app.show('목록')
+  app.show('목록', '변경')
+  await settled()
+  const slow = slowDownGo(100)
+  app.show('목록')
+  await wait(50)
+  app.show()
+  await wait(200)
+  slow.mockRestore()
+  await expectEachPressToCount(app, [])
 })
 
 test('한 화면을 닫는 순간 다른 화면을 열면 항목을 이어받는다', async () => {
