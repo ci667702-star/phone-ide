@@ -207,30 +207,30 @@ test('커밋 정리가 중간에 실패하면 아무것도 바뀌지 않는다',
   expect(await getLastWorkspace()).toEqual(same)
 })
 
-test('보낸 커밋은 초안이 있던 브랜치마다 마지막 것 하나가 남는다', async () => {
+test('답을 받지 못한 커밋은 초안이 있던 브랜치마다, 나중에 보낸 것부터 모두 남는다', async () => {
   const later = { ...sentCommit, message: '다시 보냄' }
   const dev = { ...main, branch: 'dev' }
-  await putSent(main, sentCommit)
-  await putSent(main, later)
-  await putSent(dev, sentCommit)
-  expect(await getSent(main)).toEqual(later)
+  await putSent(main, [sentCommit])
+  await putSent(main, [later, sentCommit])
+  await putSent(dev, [sentCommit])
+  expect(await getSent(main)).toEqual([later, sentCommit])
   await deleteSent(main)
-  expect(await getSent(main)).toBeNull()
-  expect(await getSent(dev)).toEqual(sentCommit)
-  expect(await getSent({ ...dev, repo: 'me/app2' })).toBeNull()
+  expect(await getSent(main)).toEqual([])
+  expect(await getSent(dev)).toEqual([sentCommit])
+  expect(await getSent({ ...dev, repo: 'me/app2' })).toEqual([])
 })
 
 test('커밋을 정리하면 그 기록도 함께 지워진다. 정리하지 못하면 남는다', async () => {
   const dev = { ...main, branch: 'dev' }
   await putDraft(d)
-  await putSent(main, sentCommit)
-  await putSent(dev, sentCommit)
+  await putSent(main, [sentCommit])
+  await putSent(dev, [sentCommit])
   await expect(settleCommit([d], { ...next, extra: () => {} } as SavedWorkspace)).rejects.toThrow()
-  expect(await getSent(main)).toEqual(sentCommit)
+  expect(await getSent(main)).toEqual([sentCommit])
 
   await settleCommit([d], next)
-  expect(await getSent(main)).toBeNull()
-  expect(await getSent(dev)).toEqual(sentCommit)
+  expect(await getSent(main)).toEqual([])
+  expect(await getSent(dev)).toEqual([sentCommit])
 })
 
 describe('나중에 찾은 커밋을 정리하면', () => {
@@ -262,14 +262,14 @@ describe('나중에 찾은 커밋을 정리하면', () => {
     const undone = { ...d, path: 'C.java' }
     const other = { ...d, path: 'D.java' }
     for (const draft of [d, { ...more, text: 'bc' }, other]) await putDraft(draft)
-    await putSent(main, sentCommit)
+    await putSent(main, [sentCommit])
 
     expect(await settleCommit([d, more, undone], next, true)).toEqual({ moved: false, outdated: ['A.java'] })
     expect(await listDrafts('me/app', 'phone/x')).toEqual([own])
     expect(await getWorkspace('me/app', 'phone/x')).toEqual(theirs)
     expect(await listDrafts('me/app', 'main')).toEqual([{ ...more, text: 'bc' }, other])
     expect(await getLastWorkspace()).toEqual(main)
-    expect(await getSent(main)).toBeNull()
+    expect(await getSent(main)).toEqual([])
   })
 
   test.each([
@@ -282,13 +282,13 @@ describe('나중에 찾은 커밋을 정리하면', () => {
     const done = { ...d, id: 4, path: 'C.java' }
     await saveWorkspace(main)
     for (const draft of [rewritten, { ...more, text: 'bc' }, done]) await putDraft(draft)
-    await putSent(main, sentCommit)
+    await putSent(main, [sentCommit])
 
     expect(await settleCommit([undone, more, done], to, true)).toEqual({ moved: false, outdated: ['C.java'] })
     expect(await listDrafts('me/app', 'main')).toEqual([rewritten, { ...more, text: 'bc' }])
     expect(await listDrafts('me/app', 'phone/x')).toEqual([])
     expect(await getLastWorkspace()).toEqual(main)
-    expect(await getSent(main)).toBeNull()
+    expect(await getSent(main)).toEqual([])
   })
 
   test.each([
@@ -299,12 +299,12 @@ describe('나중에 찾은 커밋을 정리하면', () => {
     await saveWorkspace(known)
     await saveWorkspace(main)
     await putDraft(d)
-    await putSent(main, sentCommit)
+    await putSent(main, [sentCommit])
     expect(await settleCommit([d], next, true)).toEqual({ moved, outdated: moved ? [] : ['A.java'] })
     expect(await getWorkspace('me/app', 'phone/x')).toEqual(known)
     expect(await getLastWorkspace()).toEqual(moved ? next : main)
     expect(await listDrafts('me/app', 'main')).toEqual([])
-    expect(await getSent(main)).toBeNull()
+    expect(await getSent(main)).toEqual([])
   })
 
   test.each([
@@ -334,7 +334,7 @@ describe('깃허브에 없는 브랜치의 작업 공간', () => {
     ]
     for (const workspace of all) await saveWorkspace(workspace)
     await putDraft({ ...d, branch: 'written' })
-    await putSent(at('sent'), sentCommit)
+    await putSent(at('sent'), [sentCommit])
     await forgetBranches('me/app', ['alive', 'never opened'])
     expect(await remaining(all)).toEqual([
       'me/app alive',
@@ -346,14 +346,14 @@ describe('깃허브에 없는 브랜치의 작업 공간', () => {
     ])
     expect(await getLastWorkspace()).toEqual(at('last'))
     expect(await listDrafts('me/app', 'written')).toHaveLength(1)
-    expect(await getSent(at('sent'))).toEqual(sentCommit)
+    expect(await getSent(at('sent'))).toEqual([sentCommit])
   })
 
   test('다른 레포의 초안, 보낸 커밋, 마지막에 연 브랜치는 이름이 같아도 이 레포의 것이 아니다', async () => {
     const all = [at('written'), at('sent'), at('last'), at('last', 'me/app2')]
     for (const workspace of all) await saveWorkspace(workspace)
     await putDraft({ ...d, repo: 'me/app2', branch: 'written' })
-    await putSent(at('sent', 'me/app2'), sentCommit)
+    await putSent(at('sent', 'me/app2'), [sentCommit])
     await forgetBranches('me/app', [])
     expect(await remaining(all)).toEqual(['me/app2 last'])
   })
@@ -462,8 +462,8 @@ test('첫 버전에서 쓰던 토큰, 작업 공간, 초안은 그대로고, 보
   expect(await getToken()).toBe('t')
   expect(await getLastWorkspace()).toEqual(main)
   expect(await listDrafts('me/app', 'main')).toEqual([d])
-  await putSent(main, sentCommit)
-  expect(await getSent(main)).toEqual(sentCommit)
+  await putSent(main, [sentCommit])
+  expect(await getSent(main)).toEqual([sentCommit])
   await settleCommit([d], next)
   expect(await getLastWorkspace()).toEqual(next)
   expect(await listDrafts('me/app', 'main')).toEqual([])

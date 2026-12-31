@@ -23,10 +23,10 @@ export interface DraftSession {
   discard(path: string): Promise<void>
   /** 올라간 커밋을 폰에 정리한다. 편집기에 열려 있으면 닫아야 하는 파일을 돌려준다. foundLater는 sent()로 찾은 커밋이다 */
   settle(committed: Draft[], next: SavedWorkspace, foundLater?: boolean): Promise<string[]>
-  /** 브랜치에 올리기 직전에 적어 둔다 */
-  remember(sent: SentCommit): Promise<void>
+  /** 브랜치에 올리기 직전에, 답을 받지 못한 앞선 커밋과 함께 적어 둔다. 나중에 보낸 것이 앞에 온다 */
+  remember(commits: SentCommit[]): Promise<void>
   /** 답을 받지 못한 커밋. 그 뒤에 이 브랜치를 새로 읽어 정리할 초안이 없으면 drafts가 비어 있다 */
-  sent(): Promise<SentCommit | null>
+  sent(): Promise<SentCommit[]>
   forget(): Promise<void>
 }
 
@@ -128,7 +128,7 @@ export function createDraftSession(workspace: SavedWorkspace): DraftSession {
       })
     },
 
-    remember: (sent) => enqueue(() => putSent(current, sent)),
+    remember: (commits) => enqueue(() => putSent(current, commits)),
     sent: () => enqueue(() => getSent(current)),
     forget: () => enqueue(() => deleteSent(current)),
   }

@@ -86,9 +86,9 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   const running = useRef<{ job: Job; done: Promise<void> } | null>(null)
   /** 깃허브에 올라갔지만 폰에는 아직 정리하지 못한 커밋 */
   const landed = useRef<Landed | null>(null)
-  /** 보냈지만 올라갔는지 모르는 커밋. 나중에 보낸 것부터 있고, 폰에는 맨 앞의 것만 적혀 있다 */
+  /** 보냈지만 올라갔는지 모르는 커밋. 나중에 보낸 것부터 있다 */
   const unanswered = useRef<SentCommit[]>([])
-  /** 맨 앞의 것을 폰에 적지 못했다 */
+  /** 그것을 폰에 적지 못했다 */
   const unrecorded = useRef(false)
   /** 깃허브를 기다리는 사이에 다른 파일을 열 수 있어, 그때의 것을 부른다. 화면을 떠났으면 null이다 */
   const latest = useRef<Pick<CommitOptions, 'flush' | 'onCommitted'> | null>(null)
@@ -165,12 +165,12 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
 
   /** 앱을 끄기 전에 답을 받지 못한 커밋이 있으면, 올라갔는지 보고 정리한다 */
   async function checkEarlier() {
-    const sent = await session.sent()
-    if (!sent || !latest.current) return
-    if (sent.isNew) {
+    const [newest] = await session.sent()
+    if (!newest || !latest.current) return
+    if (newest.isNew) {
       // 앞선 요청이 이제야 올라갈 수도 있다. 이름이 바뀌면 같은 변경이 두 브랜치에 올라간다
       setPicked('new')
-      setTypedName(sent.next.branch)
+      setTypedName(newest.next.branch)
     }
     await run('check', async () => {
       const found = await findLanded()
@@ -180,19 +180,10 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
 
   /** 답을 받지 못한 커밋 가운데 깃허브에 올라가 있는 것. mine은 지금 보내던 커밋이다. 확인하지 못하면 던진다 */
   async function findLanded(mine?: SentCommit): Promise<Landed | null> {
-    if (unanswered.current.length === 0) {
-      const sent = await session.sent()
-      if (sent) unanswered.current = [sent]
-    }
+    if (unanswered.current.length === 0) unanswered.current = await session.sent()
     for (const sent of unanswered.current) {
       const { repo, branch, tree } = sent.next
-      if (!(await isOnBranch(gh, repo, branch, tree.headSha))) continue
-      if (sent !== unanswered.current[0]) {
-        // 나중에 보낸 것은 올라가지 않았다. 정리하지 못한 채 꺼져도 다음에 이것을 찾게 한다
-        unanswered.current = [sent]
-        await keepRecord()
-      }
-      return { ...sent, foundLater: sent !== mine }
+      if (await isOnBranch(gh, repo, branch, tree.headSha)) return { ...sent, foundLater: sent !== mine }
     }
     return null
   }
@@ -211,12 +202,12 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
 
   /** 폰의 기록을 unanswered에 맞춘다. 저장 공간이 없어 적지 못해도, 코드를 폰 밖으로 꺼낼 길은 막지 않는다 */
   async function keepRecord() {
-    const [sent] = unanswered.current
+    const commits = unanswered.current
     try {
-      await (sent ? session.remember(sent) : session.forget())
+      await (commits.length > 0 ? session.remember(commits) : session.forget())
       unrecorded.current = false
     } catch {
-      unrecorded.current = sent !== undefined
+      unrecorded.current = commits.length > 0
     }
   }
 

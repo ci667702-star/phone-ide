@@ -39,7 +39,7 @@ const writes: [string, (page: Page) => unknown][] = [
   ['원래 내용으로 돌아온 자동 저장', (page) => page.putDraft({ ...draft, text: 'old' })],
   ['되돌리기', (page) => page.deleteDraft('me/a', 'main', 'A.java')],
   ['커밋 정리', (page) => page.settleCommit([draft], { ...workspace, branch: 'phone/x' })],
-  ['보낸 커밋', (page) => page.putSent(workspace, { ...sent, message: '옛 탭에서 보냄' })],
+  ['보낸 커밋', (page) => page.putSent(workspace, [{ ...sent, message: '옛 탭에서 보냄' }])],
   ['거절당한 커밋 잊기', (page) => page.deleteSent(workspace)],
   ['지워진 브랜치 잊기', (page) => page.forgetBranches('me/a', ['main'])],
   ['마지막에 연 파일', (page) => page.rememberOpenFile('me/a', 'B.java')],
@@ -53,7 +53,7 @@ test.each(writes)('멈춘 뒤에는 쓰지 않는다: %s', async (_, write) => {
   await page.saveWorkspace({ ...workspace, branch: 'gone' })
   await page.saveWorkspace(workspace)
   await page.putDraft(draft)
-  await page.putSent(workspace, sent)
+  await page.putSent(workspace, [sent])
   page.rememberOpenFile('me/a', 'A.java')
   page.rememberMessage('me/a', '새 탭에서 적던 메시지')
   const before = await everythingStored()

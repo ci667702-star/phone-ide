@@ -316,8 +316,8 @@ describe('답을 받지 못한 커밋', () => {
     return arrive
   }
 
-  /** 폰에 적힌, main에서 보낸 커밋 */
-  const record = async () => getSent((await getWorkspace('me/apco', 'main'))!)
+  /** 폰에 적힌, main에서 보내고 답을 받지 못한 커밋 */
+  const recorded = async () => getSent((await getWorkspace('me/apco', 'main'))!)
   const drafts = async (branch: string) =>
     (await listDrafts('me/apco', branch)).map(({ baseText, text }) => [baseText, text])
 
@@ -368,7 +368,7 @@ describe('답을 받지 못한 커밋', () => {
     expect(sent('POST git/commits')).toHaveLength(1)
     await expectOneCommit(branch)
     expect(await getLastWorkspace()).toMatchObject({ branch, tree: await gh.loadTree('me/apco', branch) })
-    expect(await record()).toBeNull()
+    expect(await recorded()).toEqual([])
   })
 
   test('남이 그 위에 더 올렸어도 올라간 것이다', async () => {
@@ -405,7 +405,7 @@ describe('답을 받지 못한 커밋', () => {
     await committedTo('feat/a')
     expect(sent('POST git/commits')).toHaveLength(2)
     expect(await onGitHub('feat/a', A)).toEqual(text(editedA.text))
-    expect(await record()).toBeNull()
+    expect(await recorded()).toEqual([])
   })
 
   test.each([
@@ -447,7 +447,7 @@ describe('답을 받지 못한 커밋', () => {
     expect(sent('POST git/commits')).toHaveLength(1)
     await expectOneCommit(branch)
     expect(await drafts('main')).toEqual([])
-    expect(await record()).toBeNull()
+    expect(await recorded()).toEqual([])
   })
 
   test('그렇게 다시 보내는 사이에 원래대로 고친 글도 변경으로 남고, 파일도 닫히지 않는다', async () => {
@@ -483,7 +483,7 @@ describe('답을 받지 못한 커밋', () => {
     })
     await user.click(commitButton())
     await screen.findByText(UNCONFIRMED)
-    expect(await record()).not.toBeNull()
+    expect(await recorded()).toHaveLength(1)
     gh.failWith(null)
     await tap('다시 시도')
     await committedTo('feat/a')
@@ -491,17 +491,33 @@ describe('답을 받지 못한 커밋', () => {
     await expectOneCommit('feat/a')
   })
 
-  test('새로 보낸 것도 답을 받지 못했으면, 다음에는 둘 다 찾아본다', async () => {
+  test.each([
+    ['다시 시도하면', () => tap('다시 시도')],
+    ['앱을 껐다 켜면', () => restartAndLook()],
+  ])('새로 보낸 것도 답을 받지 못했으면, %s 둘 다 찾아본다', async (_, find) => {
     const arrive = await loseRequest()
     intercept('POST git/refs', () => Promise.reject(new NetworkError()))
     await tap('다시 시도')
     await waitFor(() => expect(sent('POST git/refs')).toHaveLength(2))
     await screen.findByText(UNCONFIRMED)
     await arrive()
-    await tap('다시 시도')
+    await find()
     await committedTo('feat/a')
     expect(sent('POST git/commits')).toHaveLength(2)
     await expectOneCommit('feat/a')
+    expect(await recorded()).toEqual([])
+  })
+
+  test('이름을 바꿔 새로 보낸 것도 답을 받지 못했으면, 앱을 껐다 켜도 나중 이름이 남아 있다', async () => {
+    await loseRequest()
+    await fill(newBranch(), 'feat/b')
+    intercept('POST git/refs', () => Promise.reject(new NetworkError()))
+    await user.click(commitButton())
+    await waitFor(() => expect(sent('POST git/refs')).toHaveLength(2))
+    await screen.findByText(UNCONFIRMED)
+    restartApp()
+    await openChanges('변경 1')
+    expect(newBranch().value).toBe('feat/b')
   })
 
   test.each<[string, (arrive: () => Promise<unknown>) => Promise<unknown>]>([
@@ -762,21 +778,20 @@ describe('답을 받지 못한 커밋', () => {
     ['토큰이 만료됐으면', new AuthError()],
   ])('마지막 요청 바로 앞에서 폰에 적어 두고, 깃허브가 거절하면 지운다: %s', async (_, error) => {
     await readyFor('feat/a')
-    let kept: Awaited<ReturnType<typeof record>> = null
+    let kept: Awaited<ReturnType<typeof recorded>> = []
     intercept('POST git/refs', async () => {
-      kept = await record()
+      kept = await recorded()
       throw error
     })
     await user.click(commitButton())
-    await waitFor(() => expect(kept).not.toBeNull())
-    expect(kept).toMatchObject({ next: { branch: 'feat/a' }, message: '고침', isNew: true })
-    await waitFor(async () => expect(await record()).toBeNull())
+    await waitFor(() => expect(kept).toMatchObject([{ next: { branch: 'feat/a' }, message: '고침', isNew: true }]))
+    await waitFor(async () => expect(await recorded()).toEqual([]))
   })
 
   test('폰에 적지 못해도 커밋한다. 답까지 받지 못했으면 앱을 끄기 전까지는 찾을 수 있다', async () => {
     breakStorage('sent')
     await loseAnswer()
-    expect(await record()).toBeNull()
+    expect(await recorded()).toEqual([])
     await tap('다시 시도')
     await committedTo('feat/a')
     expect(sent('POST git/commits')).toHaveLength(1)
@@ -877,7 +892,7 @@ describe('답을 받지 못한 커밋', () => {
     await committedTo('feat/a')
     expect((await getLastWorkspace())?.branch).toBe('main')
     expect(await drafts('main')).toEqual([[theirs, `${theirs}// 새로 쓴 글`]])
-    expect(await record()).toBeNull()
+    expect(await recorded()).toEqual([])
     await closeChanges()
     expect(await editorWith(`${theirs}// 새로 쓴 글`)).toBe(view)
   })

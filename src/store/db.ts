@@ -34,8 +34,8 @@ interface Schema extends DBSchema {
   last: { key: string; value: [repo: string, branch: string] }
   workspaces: { key: [string, string]; value: SavedWorkspace }
   drafts: { key: [string, string, string]; value: Draft }
-  // 키는 초안이 있는 브랜치, parent는 그 초안을 쓴 커밋이다
-  sent: { key: [string, string]; value: SentCommit & { parent: string } }
+  // 키는 초안이 있는 브랜치, parent는 그 초안을 쓴 커밋이다. commits에는 나중에 보낸 것부터 있다
+  sent: { key: [string, string]; value: { parent: string; commits: SentCommit[] } }
 }
 
 // token, last 저장소는 값이 하나뿐이다
@@ -209,19 +209,18 @@ export async function forgetBranches(repo: string, onGitHub: string[]): Promise<
   })
 }
 
-/** from에서 보내는 커밋을 적는다. 앞서 적은 것은 덮는다 */
-export async function putSent({ repo, branch, tree }: SavedWorkspace, sent: SentCommit): Promise<void> {
+/** 이 브랜치에서 보내고 답을 받지 못한 커밋을 나중에 보낸 것부터 모두 적는다. 앞서 적은 것은 덮는다 */
+export async function putSent({ repo, branch, tree }: SavedWorkspace, commits: SentCommit[]): Promise<void> {
   const tx = await openToWrite('sent')
-  await Promise.all([tx.store.put({ ...sent, parent: tree.headSha }, [repo, branch]), tx.done])
+  await Promise.all([tx.store.put({ parent: tree.headSha, commits }, [repo, branch]), tx.done])
 }
 
-/** 이 브랜치에서 보내고 답을 받지 못한 커밋. 그 뒤에 브랜치를 새로 읽었으면 drafts가 비어 있다 */
-export async function getSent({ repo, branch, tree }: SavedWorkspace): Promise<SentCommit | null> {
+/** putSent로 적은 커밋. 그 뒤에 브랜치를 새로 읽었으면 drafts가 비어 있다 */
+export async function getSent({ repo, branch, tree }: SavedWorkspace): Promise<SentCommit[]> {
   const stored = await (await open()).get('sent', [repo, branch])
-  if (!stored) return null
-  const { parent, ...sent } = stored
-  // 지금 있는 초안은 다른 커밋을 고친 것이다. 이 커밋으로 정리하면 기준이 달라진다
-  return parent === tree.headSha ? sent : { ...sent, drafts: [] }
+  if (!stored) return []
+  // 지금 있는 초안은 다른 커밋을 고친 것이다. 이 커밋들로 정리하면 기준이 달라진다
+  return stored.parent === tree.headSha ? stored.commits : stored.commits.map((sent) => ({ ...sent, drafts: [] }))
 }
 
 export async function deleteSent({ repo, branch }: SavedWorkspace): Promise<void> {

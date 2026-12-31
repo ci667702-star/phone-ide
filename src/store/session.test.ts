@@ -302,26 +302,26 @@ describe('보낸 커밋', () => {
 
   test('적어 두면 이 브랜치를 다시 열었을 때 나온다. 다른 브랜치에서는 나오지 않는다', async () => {
     const s = start()
-    expect(await s.sent()).toBeNull()
+    expect(await s.sent()).toEqual([])
     await s.save('A.java', 'b')
-    await s.remember(sent)
-    expect(await createDraftSession(main).sent()).toEqual(sent)
-    expect(await createDraftSession({ ...main, branch: 'dev' }).sent()).toBeNull()
+    await s.remember([sent])
+    expect(await createDraftSession(main).sent()).toEqual([sent])
+    expect(await createDraftSession({ ...main, branch: 'dev' }).sent()).toEqual([])
   })
 
   test('적기, 읽기, 잊기, 정리는 부른 순서대로 실행된다', async () => {
     const s = start()
-    const [, first, , second] = await Promise.all([s.remember(sent), s.sent(), s.forget(), s.sent()])
-    expect([first, second]).toEqual([sent, null])
-    await Promise.all([s.remember(sent), s.settle([d], next)])
-    expect(await createDraftSession(main).sent()).toBeNull()
+    const [, first, , second] = await Promise.all([s.remember([sent]), s.sent(), s.forget(), s.sent()])
+    expect([first, second]).toEqual([[sent], []])
+    await Promise.all([s.remember([sent]), s.settle([d], next)])
+    expect(await createDraftSession(main).sent()).toEqual([])
   })
 
   test('적지 못하면 거절되고, 그 뒤의 저장은 된다', async () => {
     const s = start()
-    await expect(s.remember({ ...sent, next: broken })).rejects.toThrow()
+    await expect(s.remember([{ ...sent, next: broken }])).rejects.toThrow()
     await s.save('A.java', 'b')
-    expect(await s.sent()).toBeNull()
+    expect(await s.sent()).toEqual([])
     expect(await listDrafts('me/app', 'main')).toMatchObject([d])
   })
 
@@ -356,10 +356,10 @@ describe('보낸 커밋', () => {
   })
 
   test('그사이 이 브랜치를 깃허브에서 새로 읽었으면 정리할 초안이 없다. 기록만 지우고 새로 읽은 커밋에 남는다', async () => {
-    await start().remember(sent)
+    await start().remember([sent])
     const newer: SavedWorkspace = { ...main, tree: { ...main.tree, headSha: 'c5', treeSha: 't5' } }
     const s = createDraftSession(newer)
-    expect(await s.sent()).toEqual({ ...sent, drafts: [] })
+    expect(await s.sent()).toEqual([{ ...sent, drafts: [] }])
 
     s.open({ ...file, baseText: 'a5' }, newer)
     await s.save('A.java', '새로 쓴 글')
@@ -367,7 +367,16 @@ describe('보낸 커밋', () => {
     expect(s.workspace()).toBe(newer)
     expect(await getLastWorkspace()).toEqual(newer)
     expect(await listDrafts('me/app', 'main')).toMatchObject([{ ...d, baseText: 'a5', text: '새로 쓴 글' }])
-    expect(await s.sent()).toBeNull()
+    expect(await s.sent()).toEqual([])
+  })
+
+  test('새로 읽은 뒤에 또 보내면 앞선 커밋도 함께 남는다. 그 커밋으로는 여전히 정리할 초안이 없다', async () => {
+    await start().remember([sent])
+    const newer: SavedWorkspace = { ...main, tree: { ...main.tree, headSha: 'c5', treeSha: 't5' } }
+    const s = createDraftSession(newer)
+    const again: SentCommit = { ...sent, drafts: [{ ...d, baseText: 'a5' }] }
+    await s.remember([again, ...(await s.sent())])
+    expect(await createDraftSession(newer).sent()).toEqual([again, { ...sent, drafts: [] }])
   })
 })
 
