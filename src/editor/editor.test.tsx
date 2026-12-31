@@ -404,3 +404,50 @@ describe('기호줄', () => {
     expect(screen.getAllByRole<HTMLButtonElement>('button').every((b) => b.disabled)).toBe(true)
   })
 })
+
+describe('키보드가 열릴 때 커서 줄', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  /** 0에서 시작하는 편집기에, cursorTop 자리의 커서. resize는 높이를 바꾸고 CodeMirror가 다시 재게 한다 */
+  function editor({ cursorTop, focused = true }: { cursorTop: number; focused?: boolean }) {
+    const view = open('a.txt', 'a\nb\n')
+    let height = 600
+    // 화면 밖이라고 보면 CodeMirror가 재다 만다
+    vi.spyOn(view.dom, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 360, height))
+    vi.spyOn(view.scrollDOM, 'clientHeight', 'get').mockImplementation(() => height)
+    vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 360, height))
+    vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 0, right: 0, top: cursorTop, bottom: cursorTop + 20 })
+    vi.spyOn(view, 'hasFocus', 'get').mockReturnValue(focused)
+    const scroll = vi.spyOn(EditorView, 'scrollIntoView')
+    const resize = (next: number) => {
+      height = next
+      // 화면이 없는 곳에서는 저절로 재지 않는다
+      ;(view as unknown as { measure(): void }).measure()
+    }
+    resize(600)
+    return { scroll, resize }
+  }
+
+  test('편집기가 낮아지면, 보이던 커서를 따라간다', () => {
+    const { scroll, resize } = editor({ cursorTop: 500 })
+    expect(scroll).not.toHaveBeenCalled()
+    resize(300)
+    expect(scroll).toHaveBeenCalledExactlyOnceWith(0)
+  })
+
+  test.each([
+    ['커서를 위로 지나쳐 보고 있었으면', { cursorTop: -100 }],
+    ['커서를 아래에 두고 보고 있었으면', { cursorTop: 700 }],
+    ['초점이 없으면', { cursorTop: 500, focused: false }],
+  ])('%s 그대로 둔다', (_, at) => {
+    const { scroll, resize } = editor(at)
+    resize(300)
+    expect(scroll).not.toHaveBeenCalled()
+  })
+
+  test('편집기가 높아질 때는 그대로 둔다', () => {
+    const { scroll, resize } = editor({ cursorTop: 500 })
+    resize(800)
+    expect(scroll).not.toHaveBeenCalled()
+  })
+})
