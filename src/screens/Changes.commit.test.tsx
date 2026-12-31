@@ -1,0 +1,432 @@
+// 변경 화면에서 커밋하기
+import { undo } from '@codemirror/commands'
+import { act, screen, waitFor } from '@testing-library/react'
+import { NetworkError } from '../github/client'
+import { getLastWorkspace, listDrafts } from '../store/db'
+import {
+  A,
+  alerts,
+  B,
+  button,
+  change,
+  changedNames,
+  changesScreen,
+  closeChanges,
+  commitButton,
+  committedTo,
+  diffOf,
+  discard,
+  editedA,
+  editedB,
+  editorWith,
+  fill,
+  findButton,
+  gh,
+  hold,
+  intercept,
+  leavePage,
+  listIsOpen,
+  message,
+  newBranch,
+  NOT_SAVED,
+  onGitHub,
+  openApp,
+  openChanges,
+  readyToCommit,
+  request,
+  sent,
+  settle,
+  stallDrafts,
+  tap,
+  text,
+  toCurrent,
+  toNew,
+  type,
+  UNCONFIRMED,
+  user,
+  whileReading,
+} from './test-changes'
+
+describe('커밋', () => {
+  test('기본은 새 브랜치다. 지금 시각으로 지은 이름이 채워져 있다', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 30, 14, 5) })
+    await readyToCommit()
+    expect(screen.getByRole('radiogroup', { name: '커밋할 브랜치' })).toBeTruthy()
+    expect(toNew().checked).toBe(true)
+    expect(newBranch().value).toBe('phone/20261230-1405')
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: '지금 브랜치에 바로 (main)' }).checked).toBe(false)
+
+    await user.click(commitButton())
+    await committedTo('phone/20261230-1405')
+    expect(await onGitHub('phone/20261230-1405', A)).toEqual(text(editedA.text))
+    expect(await onGitHub('main', A)).toEqual(text('class A {}\n'))
+    expect(sent('POST git/commits').map(([, , body]) => (body as { message: string }).message)).toEqual(['고침'])
+  })
+
+  test('커밋이 끝나면 칸을 비우고, 다음 커밋은 같은 브랜치로 잡아 둔다', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 30, 14, 5) })
+    const view = await readyToCommit()
+    await user.click(commitButton())
+    await committedTo('phone/20261230-1405')
+    await screen.findByText('고친 파일이 없어요')
+    expect(message().value).toBe('')
+    expect(commitButton().disabled).toBe(true)
+    // 같은 분에 또 커밋해도 이름이 겹치지 않는다
+    expect(newBranch().value).toBe('phone/20261230-1405-2')
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: '지금 브랜치에 바로 (phone/20261230-1405)' }).checked).toBe(true)
+
+    // 커밋한 파일의 ●는 사라지고 목록은 새 브랜치를 보여준다
+    await closeChanges()
+    expect(button(/^변경/)).toBeNull()
+    expect(screen.queryByRole('img', { name: '커밋 안 됨' })).toBeNull()
+    await tap('파일 목록')
+    expect(screen.getByText('phone/20261230-1405')).toBeTruthy()
+    expect((await getLastWorkspace())?.branch).toBe('phone/20261230-1405')
+    await tap('닫기')
+
+    // 이어서 고치면 같은 브랜치에 쌓인다
+    type(view, '// 하나 더\n')
+    leavePage()
+    await openChanges('변경 1')
+    await fill(message(), '하나 더')
+    vi.setSystemTime(new Date(2026, 11, 30, 14, 9))
+    await user.click(commitButton())
+    await waitFor(() => expect(sent('PATCH git/refs/heads/phone/20261230-1405')).toHaveLength(1))
+    await screen.findByText('고친 파일이 없어요')
+    expect(await onGitHub('phone/20261230-1405', A)).toEqual(text(`${editedA.text}// 하나 더\n`))
+    expect(newBranch().value).toBe('phone/20261230-1409')
+  })
+
+  test('화면을 열 때마다 이름을 지금 시각으로 다시 짓지만, 직접 고친 이름은 그대로 둔다', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 30, 14, 5) })
+    await openApp({ drafts: [editedA] })
+    await openChanges()
+    await closeChanges()
+    vi.setSystemTime(new Date(2026, 11, 30, 15, 0))
+    await openChanges()
+    expect(newBranch().value).toBe('phone/20261230-1500')
+    await fill(newBranch(), 'feat/할인')
+    await closeChanges()
+    vi.setSystemTime(new Date(2026, 11, 30, 16, 0))
+    await openChanges()
+    expect(newBranch().value).toBe('feat/할인')
+  })
+
+  test('지금 브랜치에 커밋하려면 직접 골라야 한다', async () => {
+    await readyToCommit()
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await committedTo('main')
+    expect(await onGitHub('main', A)).toEqual(text(editedA.text))
+    expect(sent('POST git/refs')).toEqual([])
+    // 기본 브랜치에 바로 커밋했으면 PR을 만들 것이 없다
+    expect(button('PR 만들기')).toBeNull()
+  })
+
+  test('phone/ 브랜치에서는 지금 브랜치가 골라져 있다', async () => {
+    await readyToCommit({ branch: 'phone/x' })
+    expect(toCurrent().checked).toBe(true)
+    await user.click(commitButton())
+    await committedTo('phone/x')
+    expect(await onGitHub('phone/x', A)).toEqual(text(editedA.text))
+  })
+
+  test('새 브랜치 이름을 고치면 새 브랜치가 골라진다', async () => {
+    await readyToCommit({ branch: 'phone/x' })
+    await fill(newBranch(), 'feat/a')
+    expect(toNew().checked).toBe(true)
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(await onGitHub('phone/x', A)).toEqual(text('class A {}\n'))
+  })
+
+  test('메시지가 비었거나 변경이 없으면 커밋 버튼이 꺼진다', async () => {
+    await openApp({ drafts: [editedA] })
+    await openChanges()
+    expect(commitButton().disabled).toBe(true)
+    await fill(message(), ' \n ')
+    expect(commitButton().disabled).toBe(true)
+    await fill(message(), '고침')
+    expect(commitButton().disabled).toBe(false)
+    await discard('A.java')
+    await screen.findByText('고친 파일이 없어요')
+    expect(commitButton().disabled).toBe(true)
+  })
+
+  test('메시지의 앞뒤 공백은 지운다', async () => {
+    await readyToCommit()
+    await fill(message(), '\n 제목\n\n본문 \n')
+    await user.click(commitButton())
+    await waitFor(() => expect(sent('POST git/commits')).toHaveLength(1))
+    expect(sent('POST git/commits')[0][2]).toMatchObject({ message: '제목\n\n본문' })
+    await screen.findByText('고친 파일이 없어요')
+  })
+
+  test('변경 화면을 연 뒤에 들어온 글자까지 커밋한다', async () => {
+    const view = await readyToCommit()
+    await fill(newBranch(), 'feat/a')
+    type(view, '// 마지막 글자')
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(await onGitHub('feat/a', A)).toEqual(text(`${editedA.text}// 마지막 글자`))
+    expect(await listDrafts('me/apco', 'feat/a')).toEqual([])
+  })
+
+  test('저장하지 못하면 보내지 않는다. 그대로 보내면 마지막 글자가 빠진다', async () => {
+    const view = await readyToCommit()
+    const broken = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('가득 찼다', 'QuotaExceededError')
+    })
+    type(view, '// 여기에만 있다')
+    await user.click(commitButton())
+    await screen.findByText(NOT_SAVED)
+    await waitFor(() => expect(commitButton().disabled).toBe(false))
+    expect(request).not.toHaveBeenCalled()
+    expect(message().value).toBe('고침')
+
+    broken.mockRestore()
+    await user.click(commitButton())
+    await screen.findByText('고친 파일이 없어요')
+    expect(alerts()).toEqual([])
+    expect(sent('POST git/commits')).toHaveLength(1)
+  })
+
+  test('보내기 직전에 원래 내용으로 돌아왔으면 빈 커밋을 보내지 않는다', async () => {
+    const view = await readyToCommit()
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'class A {}\n' } })
+    await user.click(commitButton())
+    await screen.findByText('고친 파일이 없어요')
+    await settle()
+    expect(request).not.toHaveBeenCalled()
+    expect(alerts()).toEqual([])
+    expect(message().value).toBe('고침')
+  })
+
+  test('되돌리기를 누르고 바로 커밋해도 버린 내용은 올라가지 않는다', async () => {
+    await readyToCommit({ drafts: [editedA, editedB] })
+    await fill(newBranch(), 'feat/a')
+    // 폰이 느려 아직 지우지 못했다
+    const release = await stallDrafts()
+    await discard('B.java')
+    expect(commitButton().disabled).toBe(true)
+    commitButton().click()
+    release()
+    await waitFor(() => expect(changedNames()).toEqual(['A.java']))
+    await settle()
+    expect(request).not.toHaveBeenCalled()
+
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(await onGitHub('feat/a', A)).toEqual(text(editedA.text))
+    expect(await onGitHub('feat/a', B)).toEqual(text('class B {}\n'))
+  })
+
+  test('되돌리지 못했으면 바로 누른 커밋은 보내지 않는다. 알린 뒤에 누르면 보낸다', async () => {
+    await readyToCommit({ drafts: [editedA, editedB] })
+    await fill(newBranch(), 'feat/a')
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(() => {
+      throw new DOMException('실패', 'UnknownError')
+    })
+    whileReading(() => commitButton().click())
+    await discard('B.java')
+    await waitFor(() => expect(change('B.java').getByRole('alert').textContent).toBe('문제가 생겼어요'))
+    await settle()
+    expect(request).not.toHaveBeenCalled()
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(await onGitHub('feat/a', B)).toEqual(text(editedB.text))
+  })
+
+  test('두 번 눌러도 커밋은 하나다', async () => {
+    await readyToCommit()
+    await fill(newBranch(), 'feat/a')
+    const target = commitButton()
+    // 화면이 다시 그려지기 전에 두 번째가 온다
+    act(() => {
+      target.click()
+      target.click()
+    })
+    await user.dblClick(target)
+    await committedTo('feat/a')
+    await settle()
+    expect(sent('POST git/commits')).toHaveLength(1)
+    expect(sent('POST git/refs')).toHaveLength(1)
+    expect(alerts()).toEqual([])
+  })
+
+  test('올리는 동안에는 칸과 버튼이 꺼지고, 목록에서 레포를 바꿀 수 없다', async () => {
+    await readyToCommit()
+    // 되돌릴지 묻는 중에 커밋을 눌러도 그 확인 버튼까지 꺼진다
+    await user.click(change('A.java').getByRole('button', { name: '되돌리기' }))
+    const release = hold('POST git/refs')
+    await user.click(commitButton())
+    await screen.findByText('올리는 중이에요')
+    expect(message().disabled).toBe(true)
+    expect(commitButton().disabled).toBe(true)
+    expect(change('A.java').getByRole<HTMLButtonElement>('button', { name: '되돌리기' }).disabled).toBe(true)
+    const branch = newBranch().value
+    await user.click(toCurrent())
+    await user.type(newBranch(), 'x')
+    expect(toNew().checked).toBe(true)
+    expect(newBranch().value).toBe(branch)
+
+    await closeChanges()
+    await tap('파일 목록')
+    expect(button('레포 바꾸기')!.disabled).toBe(true)
+    release()
+    await waitFor(() => expect(button('레포 바꾸기')!.disabled).toBe(false))
+  })
+
+  test('올리는 동안 닫아도 커밋은 계속되고, 다시 열면 이어서 보인다', async () => {
+    const view = await readyToCommit()
+    await fill(newBranch(), 'feat/a')
+    const release = hold('POST git/refs')
+    await user.click(commitButton())
+    await screen.findByText('올리는 중이에요')
+    await closeChanges()
+    expect(button('올리는 중')).not.toBeNull()
+
+    // 편집기로 돌아가 더 쓴다
+    type(view, '// 커밋한 뒤에 쓴 글')
+    await openChanges('올리는 중')
+    expect(screen.getByText('올리는 중이에요')).toBeTruthy()
+    expect(message().value).toBe('고침')
+    expect(newBranch().value).toBe('feat/a')
+    expect(commitButton().disabled).toBe(true)
+    await closeChanges()
+    release()
+
+    await findButton('커밋 결과')
+    expect(await onGitHub('feat/a', A)).toEqual(text(editedA.text))
+    expect(sent('POST git/commits')).toHaveLength(1)
+    // 편집기는 글자도, 커서도, 되돌리기 기록도 그대로다
+    const typed = `${editedA.text}// 커밋한 뒤에 쓴 글`
+    expect(await editorWith(typed)).toBe(view)
+    expect(await listDrafts('me/apco', 'main')).toEqual([])
+    expect(await listDrafts('me/apco', 'feat/a')).toEqual([
+      { repo: 'me/apco', branch: 'feat/a', path: A, mode: '100644', baseText: editedA.text, text: typed },
+    ])
+    undo(view)
+    expect(view.state.sliceDoc()).toBe(editedA.text)
+    type(view, '// 커밋한 뒤에 쓴 글')
+
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(diffOf('A.java')).toEqual(['1 class A { int a; }', '2+// 커밋한 뒤에 쓴 글', '파일 끝에 줄바꿈이 없어요'])
+    await closeChanges()
+    // 한 번 봤으면 다시 고친 파일 수를 보여준다
+    expect(button('커밋 결과')).toBeNull()
+    expect(button('변경 1')).not.toBeNull()
+  })
+
+  test('폰의 뒤로 가기는 변경 화면만 닫고 편집기로 돌아간다. 커밋은 계속된다', async () => {
+    const view = await readyToCommit()
+    await fill(newBranch(), 'feat/a')
+    const release = hold('POST git/refs')
+    await user.click(commitButton())
+    await screen.findByText('올리는 중이에요')
+    history.back()
+    await waitFor(() => expect(changesScreen()).toBeNull())
+    expect(listIsOpen()).toBe(false)
+    expect(view.dom.closest('[inert]')).toBeNull()
+
+    release()
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(1)
+  })
+
+  test('닫혀 있는 동안 끝나면 남은 변경이 없어도 결과를 볼 수 있다', async () => {
+    await readyToCommit()
+    await fill(newBranch(), 'feat/a')
+    const release = hold('POST git/refs')
+    await user.click(commitButton())
+    await closeChanges()
+    release()
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(screen.getByText('고친 파일이 없어요')).toBeTruthy()
+  })
+
+  test('열어 둔 채로 끝나면 이미 본 것이다', async () => {
+    await readyToCommit()
+    // 기본 브랜치에 커밋했으면 PR을 만들 일도 남지 않는다
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await screen.findByText('고친 파일이 없어요')
+    expect(button('커밋 결과')).toBeNull()
+    await closeChanges()
+    expect(button('커밋 결과')).toBeNull()
+  })
+
+  test('결과는 바뀐 줄 아래에 나오므로, 끝나거나 결과를 보러 열면 맨 아래를 보여준다', async () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(5000)
+    await readyToCommit()
+    expect(changesScreen()!.scrollTop).toBe(0)
+    intercept('POST git/refs', () => Promise.reject(new NetworkError()))
+    await user.click(commitButton())
+    await screen.findByText(UNCONFIRMED)
+    expect(changesScreen()!.scrollTop).toBe(5000)
+    await closeChanges()
+
+    // 이미 본 결과면 바뀐 줄부터 보여준다
+    await openChanges('변경 1')
+    expect(changesScreen()!.scrollTop).toBe(0)
+    const release = hold('POST git/refs')
+    await user.click(commitButton())
+    await closeChanges()
+    release()
+    await openChanges('커밋 결과')
+    expect(changesScreen()!.scrollTop).toBe(5000)
+  })
+
+  test('올리는 동안 새로 만든 파일과 다른 파일에 친 글자도 새 브랜치로 옮겨진다', async () => {
+    await readyToCommit()
+    await fill(newBranch(), 'feat/a')
+    const release = hold('POST git/refs')
+    await user.click(commitButton())
+    await closeChanges()
+    await tap('파일 목록')
+    await tap(/B\.java/)
+    const other = await editorWith('class B {}\n')
+    type(other, '// B')
+    release()
+    await findButton('커밋 결과')
+    leavePage()
+    await waitFor(async () =>
+      expect((await listDrafts('me/apco', 'feat/a')).map((d) => [d.path, d.text])).toEqual([[B, 'class B {}\n// B']]),
+    )
+    expect(await listDrafts('me/apco', 'main')).toEqual([])
+    expect(await editorWith('class B {}\n// B')).toBe(other)
+  })
+
+  test('적던 메시지와 고른 브랜치는 화면을 닫아도 남는다', async () => {
+    await openApp({ drafts: [editedA] })
+    await openChanges()
+    await fill(message(), '쓰다 만')
+    await fill(newBranch(), 'feat/a')
+    await user.click(toCurrent())
+    await closeChanges()
+    await openChanges()
+    expect(message().value).toBe('쓰다 만')
+    expect(newBranch().value).toBe('feat/a')
+    expect(toCurrent().checked).toBe(true)
+  })
+
+  test('한글 이름의 새 브랜치에 커밋하고, 이어서 그 브랜치에 또 커밋한다', async () => {
+    const view = await readyToCommit()
+    await fill(newBranch(), '기능/할인-계산')
+    await user.click(commitButton())
+    await committedTo('기능/할인-계산')
+    await closeChanges()
+    type(view, '// 하나 더')
+    await tap('파일 목록')
+    await openChanges('변경 1')
+    await fill(message(), '하나 더')
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await screen.findByText('고친 파일이 없어요')
+    expect(await onGitHub('기능/할인-계산', A)).toEqual(text(`${editedA.text}// 하나 더`))
+    expect(await gh.listBranches('me/apco')).toEqual(['main', 'phone/x', 'dev', '기능/할인-계산'])
+  })
+})
