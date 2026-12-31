@@ -13,7 +13,7 @@ import type { DraftSession } from '../store/session'
 import { errorText } from './Notice'
 
 const NAME_TAKEN = '이미 있는 브랜치예요. 다른 이름을 써 주세요'
-const NAME_REFUSED = '깃허브가 이 브랜치 이름을 받지 않았어요. 다른 이름을 써 주세요'
+const NAME_REFUSED = '깃허브가 이 브랜치를 받지 않았어요. 이름을 바꾸거나 레포의 규칙을 확인해 주세요'
 const MAYBE_LANDED =
   '조금 전 커밋이 이미 올라갔을 수 있어요. 깃허브에서 확인하거나 새 브랜치 이름으로 커밋해 주세요'
 
