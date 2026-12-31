@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { RegisterSWOptions } from 'vite-plugin-pwa/types'
+import { createAutosave, saveEverything } from './editor/autosave'
 import { UpdateNotice } from './UpdateNotice'
 
 const sw = vi.hoisted(() => ({
@@ -147,6 +148,44 @@ test('서비스 워커가 맡지 않은 페이지에서는 저장하고, 새 버
   await change('activating')
   expect(reload).not.toHaveBeenCalled()
   await change('activated')
+  // 다시 열기 직전에 한 번 더 저장한다
+  expect(reload).not.toHaveBeenCalled()
+  await act(async () => saved())
+  expect(reload).toHaveBeenCalledTimes(1)
+})
+
+test('서비스 워커가 맡지 않은 페이지에서도, 새 버전이 켜지는 동안 친 글까지 저장하고 다시 연다', async () => {
+  const waiting = Object.assign(new EventTarget(), { state: 'installed' })
+  setController(null, waiting)
+  const stored: string[] = []
+  const autosave = createAutosave(async (text) => void stored.push(text))
+  onTestFinished(() => autosave.dispose())
+  let storedAtReload: string[] = []
+  reload.mockImplementationOnce(() => (storedAtReload = [...stored]))
+  render(<UpdateNotice beforeReload={saveEverything} />)
+
+  autosave.change('누르기 전')
+  await userEvent.click(button())
+  expect(stored).toEqual(['누르기 전'])
+  autosave.change('켜지는 동안')
+  await act(async () => {
+    waiting.state = 'activated'
+    waiting.dispatchEvent(new Event('statechange'))
+  })
+  expect(reload).toHaveBeenCalledTimes(1)
+  expect(storedAtReload).toEqual(['누르기 전', '켜지는 동안'])
+})
+
+test('서비스 워커가 맡지 않은 페이지에서 다시 열기 직전의 저장이 실패하면 알리고, 다시 누르면 다시 연다', async () => {
+  setController(null)
+  const beforeReload = vi.fn(async () => {})
+  beforeReload.mockResolvedValueOnce().mockRejectedValueOnce(new Error('저장 실패'))
+  render(<UpdateNotice beforeReload={beforeReload} />)
+
+  await userEvent.click(button())
+  expect(screen.getByRole('alert').textContent).toBe(failureText)
+  expect(reload).not.toHaveBeenCalled()
+  await userEvent.click(button())
   expect(reload).toHaveBeenCalledTimes(1)
 })
 

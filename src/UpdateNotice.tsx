@@ -49,7 +49,8 @@ export function UpdateNotice({ beforeReload }: { beforeReload: () => Promise<unk
     await updateServiceWorker()
     // 새 버전이 켜지기 전에 다시 열면 옛 버전이 열린다
     await activated
-    location.reload()
+    // 그사이에 친 글도 저장한다
+    await afterSaving(() => location.reload())
   }
 
   if (!needRefresh && !failed) return null
