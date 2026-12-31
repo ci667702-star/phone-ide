@@ -52,6 +52,17 @@ describe('줄바꿈', () => {
   })
 })
 
+test('BOM으로 시작하는 파일은 BOM을 빼고 보여주고, 저장할 글에는 맨 앞에 도로 붙인다', () => {
+  const onChange = vi.fn()
+  const view = open('A.java', '\uFEFFclass A {}\r\n', onChange)
+  expect(view.state.sliceDoc()).toBe('class A {}\r\n')
+  expect(onChange).not.toHaveBeenCalled()
+  view.dispatch({ changes: { from: 0, insert: 'x' } })
+  expect(onChange).toHaveBeenLastCalledWith('\uFEFFxclass A {}\r\n')
+  view.dispatch({ changes: { from: 0, to: 1 } })
+  expect(onChange).toHaveBeenLastCalledWith('\uFEFFclass A {}\r\n')
+})
+
 describe('줄바꿈이 섞인 파일의 줄 끝', () => {
   function mixed(text = 'ab\r\nc\n') {
     const onChange = vi.fn()

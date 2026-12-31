@@ -19,6 +19,7 @@ import {
   editedA,
   editedB,
   editorWith,
+  files,
   fill,
   findButton,
   gh,
@@ -173,6 +174,33 @@ describe('커밋', () => {
     await committedTo('feat/a')
     expect(await onGitHub('feat/a', A)).toEqual(text(`${editedA.text}// 마지막 글자`))
     expect(await listDrafts('me/apco', 'feat/a')).toEqual([])
+  })
+
+  test('BOM으로 시작하는 파일은 맨 앞에 글자를 쳐도, 껐다 켜도, 커밋한 바이트가 BOM 하나로 시작한다', async () => {
+    gh.moveBranch('me/apco', 'main', { ...files, [A]: '\uFEFFclass A {}\n' })
+    await openApp({ open: A })
+    let view = await editorWith('class A {}\n')
+    view.dispatch({ changes: { from: 0, insert: '// 1\n' } })
+    leavePage()
+    await findButton('변경 1')
+    // 도로 지우면 바뀐 것이 없다
+    view.dispatch({ changes: { from: 0, to: '// 1\n'.length } })
+    leavePage()
+    await waitFor(async () => expect(await listDrafts('me/apco', 'main')).toEqual([]))
+
+    view.dispatch({ changes: { from: 0, insert: '// 1\n' } })
+    leavePage()
+    await findButton('변경 1')
+    restartApp()
+    view = await editorWith('// 1\nclass A {}\n')
+    view.dispatch({ changes: { from: 0, insert: '// 2\n' } })
+    await openChanges()
+    await fill(message(), '고침')
+    await fill(newBranch(), 'feat/a')
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    const { content } = sent('POST git/blobs')[0][2] as { content: string }
+    expect(atob(content)).toBe('\xEF\xBB\xBF// 2\n// 1\nclass A {}\n')
   })
 
   test('저장하지 못하면 보내지 않는다. 그대로 보내면 마지막 글자가 빠진다', async () => {

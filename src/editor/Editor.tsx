@@ -70,7 +70,10 @@ function keepCursorVisible(): Extension {
   })
 }
 
-export function createEditorState(path: string, text: string, onChange: (text: string) => void): EditorState {
+export function createEditorState(path: string, fileText: string, onChange: (text: string) => void): EditorState {
+  // 파일 맨 앞의 BOM은 보이지 않아, 그 앞에 글자를 치면 BOM이 파일 가운데에 남는다. 빼 두었다가 저장할 글에 도로 붙인다
+  const bom = fileText.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const text = fileText.slice(bom.length)
   const eol = detectEol(text)
   return EditorState.create({
     doc: text,
@@ -101,7 +104,7 @@ export function createEditorState(path: string, text: string, onChange: (text: s
       }),
       EditorView.updateListener.of((update) => {
         // doc.toString()은 줄바꿈을 '\n'으로 바꾼다
-        if (update.docChanged) onChange(update.state.sliceDoc())
+        if (update.docChanged) onChange(bom + update.state.sliceDoc())
       }),
     ],
   })
