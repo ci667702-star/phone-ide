@@ -4,16 +4,22 @@ import { NetworkError } from '../github/client'
 import {
   A,
   breakStorage,
+  changesScreen,
   commitButton,
   committedTo,
   editedA,
   editorWith,
   fill,
+  findButton,
+  gh,
   hold,
   intercept,
   newBranch,
   openApp,
+  openChanges,
   readyToCommit,
+  restartApp,
+  sent,
   settle,
   tap,
   type,
@@ -92,24 +98,60 @@ test('커밋이 실패하거나 올라갔는지 몰라도 기다리기를 끝낸
   expect(await stored('main')).toEqual([['class A {}\n', editedA.text]])
 })
 
-test('올라간 커밋을 폰에 정리하지 못했으면 거절된다. 정리한 뒤에는 끝난다', async () => {
+/** 폰의 이 저장소들에는 쓰지 못하게 한 채로 feat/a에 커밋한다 */
+async function commitWithBroken(...stores: string[]) {
   await readyToCommit()
   await fill(newBranch(), 'feat/a')
-  const release = hold('POST git/refs')
+  const broken = stores.map(breakStorage)
   await user.click(commitButton())
-  const during = startSaving()
-  await settle()
-  const broken = breakStorage('workspaces')
-  release()
-  await screen.findByText(UNSETTLED)
-  await waitFor(() => expect(during.state).toBe('거절됨'))
-  const after = startSaving()
-  await waitFor(() => expect(after.state).toBe('거절됨'))
+  return () => broken.reverse().forEach((spy) => spy.mockRestore())
+}
 
-  broken.mockRestore()
+test('올라간 커밋을 정리하지도, 적어 두지도 못했으면 거절된다. 다시 열면 또 커밋하게 된다. 정리한 뒤에는 끝난다', async () => {
+  const repair = await commitWithBroken('sent', 'workspaces')
+  await screen.findByText(UNSETTLED)
+  await expect(saveEverything()).rejects.toThrow()
+
+  repair()
   await tap('다시 시도')
   await committedTo('feat/a')
   await expect(saveEverything()).resolves.toBeUndefined()
+})
+
+test('정리하지 못했어도 적어 두었으면 끝난다. 다시 열면 그 커밋을 찾아 정리한다', async () => {
+  const repair = await commitWithBroken('workspaces')
+  await screen.findByText(UNSETTLED)
+  await expect(saveEverything()).resolves.toBeUndefined()
+
+  repair()
+  restartApp()
+  await openChanges('커밋 결과')
+  await committedTo('feat/a')
+  expect(sent('POST git/commits')).toHaveLength(1)
+})
+
+test('올라갔는지 모르는 커밋을 적어 두지 못했으면 거절된다. 확인하고 나면 끝난다', async () => {
+  gh.loseNextAnswer(new NetworkError())
+  await commitWithBroken('sent')
+  await screen.findByText(UNCONFIRMED)
+  await expect(saveEverything()).rejects.toThrow()
+  await tap('다시 시도')
+  await committedTo('feat/a')
+  await expect(saveEverything()).resolves.toBeUndefined()
+})
+
+test('지난 커밋을 확인하는 중이면 기다리지 않는다. 다시 열면 또 확인한다', async () => {
+  gh.loseNextAnswer(new NetworkError())
+  await commitWithBroken()
+  await screen.findByText(UNCONFIRMED)
+  const release = hold('GET git/ref/heads/feat/a')
+  restartApp()
+  await editorWith(editedA.text)
+  await waitFor(() => expect(sent('GET git/ref/heads/feat/a')).toHaveLength(1))
+  await expect(saveEverything()).resolves.toBeUndefined()
+  expect(changesScreen()).toBeNull()
+  release()
+  await findButton('커밋 결과')
 })
 
 test('친 글을 저장하지 못하면 커밋을 기다리지 않고 거절된다', async () => {

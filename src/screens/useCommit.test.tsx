@@ -63,6 +63,36 @@ test.each(['PR 링크를', 'PR을 거절당한 것을'])(
   },
 )
 
+test('지난 커밋을 확인하는 사이에 다른 작업 공간을 열었으면 정리하지 않는다. 그쪽 저장과 섞인다', async () => {
+  const gh = createFakeGitHub({ 'me/apco': { main: { 'A.java': 'class A {}\n' }, dev: { 'A.java': 'class A {}\n' } } })
+  const workspace = { repo: 'me/apco', branch: 'main', defaultBranch: 'main', tree: await gh.loadTree('me/apco', 'main') }
+  const next = { ...workspace, branch: 'dev', tree: await gh.loadTree('me/apco', 'dev') }
+  const session = sessionOn(workspace)
+  session.sent = async () => ({ drafts: await session.drafts(), next, message: '고침', isNew: true })
+  const settle = vi.spyOn(session, 'settle')
+  let release!: () => void
+  const released = new Promise<void>((resolve) => (release = resolve))
+  const { request } = gh
+  const asked = vi.spyOn(gh, 'request').mockImplementation(async (...args) => {
+    await released
+    return request(...args) as never
+  })
+  const render = () =>
+    renderHook(() => useCommit({ gh, session, flush: async () => true, onCommitted: async () => {}, onAuthError: () => {} }))
+
+  const left = render()
+  await waitFor(() => expect(asked).toHaveBeenCalledTimes(1))
+  expect(left.result.current.busy).toBe('check')
+  left.unmount()
+  release()
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  expect(settle).not.toHaveBeenCalled()
+
+  const stayed = render()
+  await waitFor(() => expect(stayed.result.current.outcome).toEqual({ kind: 'committed', branch: 'dev' }))
+  expect(settle).toHaveBeenCalledTimes(1)
+})
+
 test('폰에 정리한 커밋의 메시지는 바로 지운다. 그 직후에 페이지가 꺼져도 다음 커밋에 다시 나오지 않는다', async () => {
   const gh = createFakeGitHub({ 'me/apco': { main: { 'A.java': 'class A {}\n' } } })
   const tree = await gh.loadTree('me/apco', 'main')

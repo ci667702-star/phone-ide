@@ -1,6 +1,6 @@
 // 커밋이 끝난 뒤에 남는 결과와 PR
 import { act, screen, waitFor } from '@testing-library/react'
-import { AuthError, NetworkError } from '../github/client'
+import { ApiError, AuthError, NetworkError } from '../github/client'
 import {
   A,
   alerts,
@@ -375,6 +375,42 @@ describe('PR', () => {
     await tap('다시 시도')
     await screen.findByRole('link', { name: 'PR 보기' })
     expect(alerts()).toEqual([])
+  })
+
+  test.each([
+    new ApiError(404, 'Not Found'),
+    new ApiError(403, 'Resource not accessible by personal access token'),
+  ])('토큰에 PR 권한이 없으면 알린다. 보고 닫으면 결과는 남지 않고, 권한을 바꾸면 다시 시도할 수 있다 (%#)', async (error) => {
+    await commit()
+    gh.failWith(error)
+    const release = hold('POST pulls')
+    await tap('PR 만들기')
+    await closeChanges()
+    release()
+    // 닫은 사이에 끝났으면 까닭을 볼 때까지는 남는다
+    await openChanges('커밋 결과')
+    await screen.findByText(
+      '토큰에 PR을 만들 권한이 없어요. 토큰의 Pull requests 권한을 Read and write로 바꾼 뒤 다시 시도해 주세요',
+    )
+    await closeChanges()
+    expect(button('커밋 결과')).toBeNull()
+
+    type(await editorWith(editedA.text), '// 하나 더')
+    leavePage()
+    await openChanges('변경 1')
+    gh.failWith(null)
+    await tap('다시 시도')
+    await screen.findByRole('link', { name: 'PR 보기' })
+    expect(alerts()).toEqual([])
+  })
+
+  test('요청이 너무 많아 거절당한 것은 권한이 없는 것이 아니다. 아직 남은 일이다', async () => {
+    await commit()
+    gh.failWith(new ApiError(403, 'You have exceeded a secondary rate limit'))
+    await tap('PR 만들기')
+    await screen.findByText('깃허브 요청에 실패했어요 (403). 토큰이 이 레포를 허용하는지 확인해 주세요')
+    await closeChanges()
+    expect(button('커밋 결과')).not.toBeNull()
   })
 
   test('두 번 눌러도 하나만 만든다. 만드는 동안에는 커밋하지 않는다', async () => {

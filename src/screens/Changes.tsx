@@ -206,7 +206,8 @@ function CommitForm({ branch, hasChanges, commit }: { branch: string; hasChanges
           <textarea
             id={`${id}-message`}
             rows={3}
-            disabled={locked}
+            // 지난 커밋을 확인하는 동안에도 다음 메시지는 적을 수 있다. 브랜치는 그 결과에 따라 바뀐다
+            disabled={locked && busy !== 'check'}
             value={commit.message}
             onChange={(event) => commit.setMessage(event.target.value)}
           />
@@ -258,6 +259,7 @@ function CommitForm({ branch, hasChanges, commit }: { branch: string; hasChanges
       <div role="status" tabIndex={-1} ref={status}>
         {busy === 'commit' && <p>올리는 중이에요</p>}
         {busy === 'pr' && <p>PR을 만드는 중이에요</p>}
+        {busy === 'check' && <p>지난 커밋이 올라갔는지 확인하는 중이에요</p>}
         {!busy && outcome?.kind === 'committed' && <p>{`${outcome.branch} 브랜치에 커밋했어요`}</p>}
       </div>
       {!busy && outcome?.kind === 'failed' && (

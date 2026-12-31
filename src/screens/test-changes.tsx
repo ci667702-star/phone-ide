@@ -18,8 +18,6 @@ export const NAME_TAKEN = '이미 있는 브랜치예요. 다른 이름을 써 �
 export const BAD_NAME = '쓸 수 없는 브랜치 이름이에요'
 export const NAME_REFUSED = '깃허브가 이 브랜치를 받지 않았어요. 이름을 바꾸거나 레포의 규칙을 확인해 주세요'
 export const UNCONFIRMED = '인터넷이 끊겨 커밋됐는지 확인하지 못했어요. 코드는 폰에 남아 있어요'
-export const MAYBE_LANDED =
-  '조금 전 커밋이 이미 올라갔을 수 있어요. 깃허브에서 확인하거나 새 브랜치 이름으로 커밋해 주세요'
 export const PR_REFUSED =
   'PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지, main 브랜치가 아직 있는지 확인해 주세요'
 

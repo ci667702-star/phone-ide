@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AuthError, type GitHub, type Repo } from '../github/client'
-import { branchesWithDrafts, type SavedWorkspace } from '../store/db'
+import { branchesWithDrafts, forgetBranches, type SavedWorkspace } from '../store/db'
 import { openWorkspace } from '../store/workspace'
 import { Unsynced } from './FileList'
 import { errorText, Notice } from './Notice'
@@ -64,6 +64,8 @@ export function RepoPicker({ gh, repos: received, message, onOpen, onAuthError, 
   const pickRepo = (repo: Repo) =>
     attempt(async (isStale) => {
       const onGitHub = await gh.listBranches(repo.fullName)
+      // 지워진 브랜치의 파일 목록은 더 쓸 곳이 없다. 지우지 못해도 자리를 차지할 뿐이다
+      void forgetBranches(repo.fullName, onGitHub).catch(() => {})
       const unsynced = await branchesWithDrafts(repo.fullName)
       if (isStale()) return
       // 깃허브에서 지워진 브랜치라도 글이 남아 있으면 들어갈 길이 있어야 한다

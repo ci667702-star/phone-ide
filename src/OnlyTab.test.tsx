@@ -6,6 +6,7 @@ import {
   A,
   breakStorage,
   commitButton,
+  committedTo,
   editedA,
   editorWith,
   files,
@@ -254,12 +255,16 @@ async function takeOverDuring(step: string, meanwhile = async (_old: Tab) => {})
   return { old, newer, release }
 }
 
-test('멈춘 탭은 올리던 커밋을 이어서 올리지 않는다. 넘겨받은 탭에는 아직 커밋 안 한 변경으로 보인다', async () => {
-  const { release } = await takeOverDuring('POST git/trees')
+test.each([
+  ['POST git/trees', 'POST git/commits'],
+  // 멈춘 탭은 이 커밋을 폰에 적을 수 없다. 적지 못해도 올리는 것은 저장 공간이 가득 찼을 때뿐이다
+  ['POST git/commits', 'POST git/refs'],
+])('멈춘 탭은 올리던 커밋을 이어서 올리지 않는다. 넘겨받은 탭에는 아직 커밋 안 한 변경으로 보인다: %s', async (step, next) => {
+  const { release } = await takeOverDuring(step)
   release()
   await settle()
-  expect(sent('POST git/trees')).toHaveLength(1)
-  expect(sent('POST git/commits')).toEqual([])
+  expect(sent(step)).toHaveLength(1)
+  expect(sent(next)).toEqual([])
   expect(await gh.listBranches('me/apco')).not.toContain('feat/a')
 })
 
@@ -269,6 +274,18 @@ test('멈추기 전에 보낸 마지막 요청으로 커밋이 올라가도, 폰
   await waitFor(async () => expect(await gh.listBranches('me/apco')).toContain('feat/a'))
   await settle()
   expect(await stored()).toMatchObject({ branch: 'main', texts: [editedA.text] })
+})
+
+test('멈춘 탭이 올린 커밋은 넘겨받은 탭이 찾아 정리한다. 같은 변경을 또 올리지 않는다', async () => {
+  const { release } = await takeOverDuring('POST git/refs')
+  release()
+  await waitFor(async () => expect(await gh.listBranches('me/apco')).toContain('feat/a'))
+  await openChanges('변경 1')
+  await user.click(commitButton())
+  await committedTo('feat/a')
+  expect(sent('POST git/commits')).toHaveLength(1)
+  expect(await gh.listBranches('me/apco')).toEqual(['main', 'phone/x', 'dev', 'feat/a'])
+  expect(await stored()).toMatchObject({ branch: 'feat/a', texts: [] })
 })
 
 test('레포를 여는 중에 멈춘 탭은, 늦게 읽은 옛 커밋을 적지 않는다', async () => {
