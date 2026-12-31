@@ -1,5 +1,6 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { MockInstance } from 'vitest'
 import type { RegisterSWOptions } from 'vite-plugin-pwa/types'
 import { createAutosave, saveEverything } from './editor/autosave'
 import { UpdateNotice } from './UpdateNotice'
@@ -25,14 +26,24 @@ function setController(controller: object | null, waiting: object | null = null)
   Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value })
 }
 
+/** 새로고침이 취소됐는지 보려고 붙인 것들. 테스트가 끝날 때 떼지 않으면 다음 테스트의 뒤로 가기에 다시 새로고침한다 */
+let listening: MockInstance<typeof window.addEventListener>
+
 beforeEach(() => {
+  listening = vi.spyOn(window, 'addEventListener')
   setController({})
   sw.needRefresh = true
   sw.update.mockClear()
   reload.mockClear()
   vi.stubGlobal('location', { reload })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  for (const [type, listener] of listening.mock.calls) {
+    if (type === 'popstate') window.removeEventListener(type, listener)
+  }
+  listening.mockRestore()
+  vi.unstubAllGlobals()
+})
 
 const button = () => screen.getByRole('button', { name: '새로고침' })
 const failureText = '폰에 저장하지 못해서 새로고침하지 않았어요'
@@ -296,4 +307,46 @@ test('새 버전으로 바꾸라는 요청이 실패하면 버튼을 푼다', as
   await userEvent.click(button())
   expect(locked()).toBe(false)
   expect(status()).toBe('새 버전이 있어요')
+})
+
+/** 히스토리가 움직였다. 브라우저는 그때 아직 끝나지 않은 새로고침을 그만둔다 */
+const moveHistory = () => act(async () => void window.dispatchEvent(new PopStateEvent('popstate')))
+
+test.each(['이미 넘겨받은 탭', '누른 탭이 알림을 받음', '서비스 워커가 맡지 않은 페이지'])(
+  '히스토리가 움직여 새로고침이 취소되면 저장하고 다시 새로고침한다: %s',
+  async (where) => {
+    if (where === '서비스 워커가 맡지 않은 페이지') setController(null)
+    const beforeReload = vi.fn(async () => {})
+    render(<UpdateNotice beforeReload={beforeReload} />)
+    if (where === '이미 넘겨받은 탭') await takeOver()
+    await userEvent.click(button())
+    if (where === '누른 탭이 알림을 받음') await takeOver()
+    expect(reload).toHaveBeenCalledTimes(1)
+
+    for (const times of [2, 3]) {
+      const saves = beforeReload.mock.calls.length
+      await moveHistory()
+      expect(beforeReload).toHaveBeenCalledTimes(saves + 1)
+      expect(reload).toHaveBeenCalledTimes(times)
+    }
+  },
+)
+
+test('취소된 새로고침을 다시 하려다 저장에 실패하면 버튼을 풀고 알린다', async () => {
+  setController(null)
+  const beforeReload = vi.fn(async () => {})
+  render(<UpdateNotice beforeReload={beforeReload} />)
+  await userEvent.click(button())
+
+  beforeReload.mockRejectedValueOnce(new Error('저장 실패'))
+  await moveHistory()
+  expect(reload).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('alert').textContent).toBe(failureText)
+  expect(locked()).toBe(false)
+})
+
+test('새로고침하기 전의 히스토리 이동에는 새로고침하지 않는다', async () => {
+  render(<UpdateNotice beforeReload={async () => {}} />)
+  await moveHistory()
+  expect(reload).not.toHaveBeenCalled()
 })

@@ -1,5 +1,6 @@
 // 오래 쉬었다 돌아오면, 잃을 것이 없고 브랜치가 바뀌었을 때만 다시 연다
 import { waitFor } from '@testing-library/react'
+import type { MockInstance } from 'vitest'
 import { AuthError, NetworkError, type Tree } from '../github/client'
 import {
   A,
@@ -27,13 +28,19 @@ import {
 
 const reload = vi.fn()
 let now = 0
+/** 새로고침이 취소됐는지 보려고 붙인 것들. 테스트가 끝날 때 떼지 않으면 다음 테스트의 뒤로 가기에 다시 새로고침한다 */
+let listening: MockInstance<typeof window.addEventListener>
 
 beforeEach(() => {
   now = Date.now()
   reload.mockClear()
+  listening = vi.spyOn(window, 'addEventListener')
   vi.stubGlobal('location', { reload })
 })
 afterEach(() => {
+  for (const [type, listener] of listening.mock.calls) {
+    if (type === 'popstate') window.removeEventListener(type, listener)
+  }
   Reflect.deleteProperty(document, 'visibilityState')
   vi.unstubAllGlobals()
 })
@@ -134,16 +141,15 @@ test.each([
   expect(reload).not.toHaveBeenCalled()
 })
 
-test('저장하지 못하면 아무 말 없이 둔다', async () => {
+// 읽는 동안 친 글은 입력 수로도 막히므로, 쉬기 전에 저장하지 못한 글로 본다
+test('쉬기 전에 저장하지 못한 글이 있으면 다시 열지 않는다', async () => {
   const view = await opened()
   moveMain()
-  const release = holdTree()
-  await comeBack()
   breakStorage('drafts')
   type(view, '// 저장 못 함')
-  release()
-  await settle()
+  await comeBack()
   expect(reload).not.toHaveBeenCalled()
+  await editorWith('class A {}\n// 저장 못 함')
 })
 
 test('레포 화면이 떠 있으면 다시 열지 않는다', async () => {
@@ -219,6 +225,48 @@ test('아직 보지 않은 결과가 있으면 다시 열지 않고, 본 뒤에�
   await openChanges('커밋 결과')
   await committedTo('main')
   await closeChanges()
+  // 닫은 화면의 히스토리 항목을 거둔 뒤에 돌아온다
+  await settle()
   await comeBack()
+  expect(reload).toHaveBeenCalledTimes(1)
+})
+
+test('변경 화면이 열려 있으면, 본 결과와 PR 보기가 남아 있으므로 다시 열지 않는다', async () => {
+  await readyToCommit()
+  await user.click(commitButton())
+  await tap('PR 만들기')
+  await waitFor(() => expect(document.body.textContent).toContain('PR 보기'))
+  const branch = (await gh.listBranches('me/apco')).find((name) => name.startsWith('phone/2'))!
+  gh.moveBranch('me/apco', branch, files)
+  await comeBack()
+  expect(reload).not.toHaveBeenCalled()
+
+  await closeChanges()
+  // 닫은 화면의 히스토리 항목을 거둔 뒤에 돌아온다
+  await settle()
+  await comeBack()
+  expect(reload).toHaveBeenCalledTimes(1)
+})
+
+/** 히스토리가 움직였다. 브라우저는 그때 아직 끝나지 않은 새로고침을 그만둔다 */
+async function moveHistory() {
+  window.dispatchEvent(new PopStateEvent('popstate'))
+  await settle()
+}
+
+test('취소된 새로고침은 잃을 것이 없으면 다시 한다', async () => {
+  await opened()
+  moveMain()
+  await comeBack()
+  await moveHistory()
+  expect(reload).toHaveBeenCalledTimes(2)
+})
+
+test('취소된 사이에 글을 쳤으면 다시 새로고침하지 않는다', async () => {
+  const view = await opened()
+  moveMain()
+  await comeBack()
+  type(view, '// 이어서')
+  await moveHistory()
   expect(reload).toHaveBeenCalledTimes(1)
 })

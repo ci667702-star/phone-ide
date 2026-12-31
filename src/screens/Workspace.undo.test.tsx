@@ -4,6 +4,7 @@ import { listDrafts } from '../store/db'
 import {
   A,
   alerts,
+  button,
   closeChanges,
   discard,
   editedA,
@@ -13,11 +14,10 @@ import {
   openChanges,
   settle,
   stallDrafts,
-  tap,
   type,
 } from './test-changes'
 
-const FAILED = 'A.java를 되돌리지 못했어요. 고친 내용은 그대로 있어요다시 시도'
+const FAILED = 'A.java를 되돌리지 못했어요. 고친 내용은 그대로 있어요. 변경 화면에서 다시 되돌려 주세요'
 
 function breakDelete() {
   return vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
@@ -41,19 +41,25 @@ async function discardAndClose(breakIt: () => void) {
   await settle()
 }
 
-test('화면을 닫은 뒤에 지우지 못하면 알리고, 다시 시도하면 되돌린다', async () => {
+test('화면을 닫은 뒤에 지우지 못하면 알리고, 그 자리에서 다시 버리는 버튼은 두지 않는다', async () => {
+  await openedWithChanges()
+  await discardAndClose(breakDelete)
+
+  expect(alerts()).toEqual([FAILED])
+  expect(button('다시 시도')).toBeNull()
+  await editorWith(editedA.text)
+})
+
+test('그 파일을 손으로 원래대로 고치면 알림이 사라진다', async () => {
   await openedWithChanges()
   let broken!: ReturnType<typeof breakDelete>
   await discardAndClose(() => (broken = breakDelete()))
-
-  expect(alerts()).toEqual([FAILED])
-  await editorWith(editedA.text)
-
   broken.mockRestore()
-  await tap('다시 시도')
-  await editorWith('class A {}\n')
+  const view = await editorWith(editedA.text)
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'class A {}\n' } })
+  leavePage()
+
   await waitFor(() => expect(alerts()).toEqual([]))
-  expect(await listDrafts('me/apco', 'main')).toEqual([])
 })
 
 test('화면을 닫은 뒤에 초안을 읽지 못해도 알린다', async () => {
@@ -75,16 +81,19 @@ test('화면을 닫은 뒤에 초안을 읽지 못해도 알린다', async () =>
   await editorWith(`${editedA.text}// 더`)
 })
 
-test('다시 시도도 실패하면 알림이 남고, 변경 화면을 열면 사라진다', async () => {
+test('알림은 변경 화면을 열면 사라진다. 거기서 다시 되돌린다', async () => {
   await openedWithChanges()
-  await discardAndClose(breakDelete)
+  let broken!: ReturnType<typeof breakDelete>
+  await discardAndClose(() => (broken = breakDelete()))
+  broken.mockRestore()
 
-  await tap('다시 시도')
-  await settle()
-  expect(alerts()).toEqual([FAILED])
   await openChanges()
   expect(alerts()).toEqual([])
   await closeChanges()
+  expect(alerts()).toEqual([])
+  await openChanges()
+  await discard('A.java')
+  await editorWith('class A {}\n')
   expect(alerts()).toEqual([])
 })
 

@@ -1,6 +1,7 @@
 /// <reference types="vite-plugin-pwa/react" />
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
+import { reloadPage } from './reload'
 import { isStopped, onStop } from './store/db'
 
 /**
@@ -24,7 +25,7 @@ export function UpdateNotice({ beforeReload }: { beforeReload: () => Promise<unk
     onNeedReload() {
       takenOver.current = true
       // 누르지 않은 탭은 저절로 다시 열지 않는다. 검색어나 새 파일 경로처럼 저장되지 않는 것이 사라진다
-      if (clicked.current) void afterSaving(() => location.reload())
+      if (clicked.current) void afterSaving(reload)
     },
   })
 
@@ -41,8 +42,13 @@ export function UpdateNotice({ beforeReload }: { beforeReload: () => Promise<unk
     await next()
   }
 
+  /** 취소되면 저장부터 다시 한다. 저장하지 못하면 버튼이 풀린다 */
+  function reload() {
+    reloadPage(() => afterSaving(reload))
+  }
+
   async function activate() {
-    if (takenOver.current) return location.reload()
+    if (takenOver.current) return reload()
     clicked.current = true
     const { serviceWorker } = navigator
     const waiting = (await serviceWorker.getRegistration())?.waiting
@@ -59,7 +65,7 @@ export function UpdateNotice({ beforeReload }: { beforeReload: () => Promise<unk
     // 넘겨받았다는 알림이 왔으면 거기서 다시 연다
     if (takenOver.current) return
     // 서비스 워커가 맡지 않은 페이지(첫 방문, 강력 새로고침)에는 그 알림이 오지 않는다. 그사이에 친 글도 저장한다
-    if (!serviceWorker.controller || waiting?.state === 'activated') return afterSaving(() => location.reload())
+    if (!serviceWorker.controller || waiting?.state === 'activated') return afterSaving(reload)
     // 바꿀 것이 없었거나 버려졌다. 버려졌으면 나중에 다른 탭에서 바꿔도 저절로 다시 열지 않는다
     if (waiting) clicked.current = false
     setReloading(false)

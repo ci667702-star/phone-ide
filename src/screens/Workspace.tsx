@@ -5,6 +5,7 @@ import { createAutosave, saveEverything } from '../editor/autosave'
 import { Editor } from '../editor/Editor'
 import { KeyBar } from '../editor/KeyBar'
 import { AuthError, type GitHub } from '../github/client'
+import { reloadPage } from '../reload'
 import type { Draft, SavedWorkspace } from '../store/db'
 import type { DraftSession } from '../store/session'
 import { newPathError, rememberOpenFile } from '../store/workspace'
@@ -84,9 +85,9 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   /** 편집기와 새 파일에 들어온 입력의 수 */
   const inputs = useRef(0)
   // 다시 열어도 되는지는 읽고 저장하는 동안에도 바뀐다. 화면이 사라졌으면 null이다
-  const latest = useRef<{ hidden: boolean; commit: typeof commit } | null>(null)
+  const latest = useRef<{ hidden: boolean; changesOpen: boolean; commit: typeof commit } | null>(null)
   useLayoutEffect(() => {
-    latest.current = { hidden, commit }
+    latest.current = { hidden, changesOpen, commit }
     return () => {
       latest.current = null
     }
@@ -304,7 +305,6 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   async function undoFile(path: string) {
     try {
       await commit.undo(() => undo(path))
-      setUndoFailed(null)
     } catch (e) {
       // 변경 화면이 닫혔으면 알릴 곳이 여기뿐이다. 되돌리는 동안에는 다시 열 수 없다
       if (!changesShown.current) setUndoFailed(path)
@@ -319,7 +319,8 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     const somethingToLose = async () => {
       if ((await session.drafts()).length > 0 || inputs.current !== typed) return true
       const now = latest.current
-      if (!now || now.hidden) return true
+      // 열린 변경 화면에는 본 결과, PR 보기, 적던 커밋 메시지가 있을 수 있다
+      if (!now || now.hidden || now.changesOpen) return true
       const { locked, unseen, awaitsPullRequest } = now.commit
       // locked는 올리는 중이거나 올린 커밋이 정리되지 않은 때다
       return locked || unseen || awaitsPullRequest
@@ -328,9 +329,13 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     if (await somethingToLose()) return
     const { repo, branch, tree } = session.workspace()
     if ((await gh.loadTree(repo, branch)).headSha === tree.headSha) return
-    await saveEverything()
-    if (await somethingToLose()) return
-    location.reload()
+    // 새로고침이 취소되면 저장부터 다시 한다. 그사이에 잃을 것이 생겼으면 그만둔다
+    const reloadIfNothingToLose = async () => {
+      await saveEverything()
+      if (await somethingToLose()) return
+      reloadPage(() => reloadIfNothingToLose().catch(() => {}))
+    }
+    await reloadIfNothingToLose()
   }
 
   // 되돌리는 동안 버린 글을 다시 열거나 이어 쓰면, 그 글이 되살아나거나 새로 친 글자까지 버려진다
@@ -342,11 +347,10 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     <>
       {/* 목록이나 연결 화면에 가려지면 안 되므로 바깥에 둔다 */}
       {saveFailed && <Notice text="폰에 저장하지 못했어요. 이 화면을 닫지 마세요" onRetry={() => void flush()} />}
-      {undoFailed !== null && !hidden && (
+      {/* 여기서 다시 버리면 그 뒤에 친 글까지 묻지 않고 사라지므로, 확인을 거치는 변경 화면으로 보낸다 */}
+      {!hidden && drafts.some((draft) => draft.path === undoFailed) && (
         <Notice
-          text={`${fileName(undoFailed)}를 되돌리지 못했어요. 고친 내용은 그대로 있어요`}
-          // 다른 일을 하는 동안에는 되돌리기가 시작되지 않는다
-          onRetry={commit.locked ? undefined : () => void undoFile(undoFailed).catch(() => {})}
+          text={`${fileName(undoFailed!)}를 되돌리지 못했어요. 고친 내용은 그대로 있어요. 변경 화면에서 다시 되돌려 주세요`}
         />
       )}
       <main className="workspace" hidden={hidden}>
