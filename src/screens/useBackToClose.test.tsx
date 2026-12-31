@@ -246,13 +246,12 @@ test('항목을 거두는 사이에 누른 뒤로 가기도 센다', async () =>
   await expectEachPressToCount(app, [])
 })
 
-test('뒤로 가기에 닫히지 않은 화면은 다음 뒤로 가기가 다시 닫는다', async () => {
+// 크롬은 누르지 않고 쌓은 항목을 건너뛰어, 다음 뒤로 가기에 앱을 나간다. jsdom에는 그런 규칙이 없다
+test('뒤로 가기에 닫히지 않은 화면의 항목을 다시 쌓는다', async () => {
   const onClose = vi.fn()
   renderHook(() => useBackToClose(true, onClose), { wrapper: StrictMode })
   await pressBack()
   expect(onClose).toHaveBeenCalledTimes(1)
-  await pressBack()
-  expect(onClose).toHaveBeenCalledTimes(2)
   expect(history.state).not.toBe(APP)
 })
 
