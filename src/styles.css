@@ -518,8 +518,10 @@ main {
   outline: none;
 }
 
+/* 꺾인 줄은 --hang 글자만큼 들여 잇는다(editor/wrapIndent.ts). 고른 글자를 그리는 CodeMirror도 이 방식을 안다 */
 .editor .cm-line {
-  padding: 0 8px 0 4px;
+  padding: 0 8px 0 calc(4px + var(--hang, 0) * 1ch);
+  text-indent: calc(var(--hang, 0) * -1ch);
 }
 
 .editor .cm-gutters {

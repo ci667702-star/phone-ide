@@ -10,6 +10,7 @@ import { classHighlighter } from '@lezer/highlight'
 import { useLayoutEffect, useRef } from 'react'
 import { detectEol } from '../lib/text'
 import { trailingCR } from './trailingCR'
+import { wrapIndent } from './wrapIndent'
 
 // 색은 CSS가 입힌다
 const structure = EditorView.theme({
@@ -85,6 +86,7 @@ export function createEditorState(path: string, text: string, onChange: (text: s
       indentOnInput(),
       bracketMatching(),
       EditorView.lineWrapping,
+      wrapIndent,
       keymap.of([...defaultKeymap, ...historyKeymap]),
       syntaxHighlighting(classHighlighter),
       indentUnit.of(detectIndentUnit(path, text)),
