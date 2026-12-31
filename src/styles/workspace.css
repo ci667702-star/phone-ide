@@ -1,0 +1,33 @@
+/* 작업 공간 */
+.workspace {
+  overflow: hidden;
+  /* 안의 fixed가 화면이 아니라 여기를 따른다 */
+  contain: layout;
+}
+
+.open-file {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.topbar h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar > :last-child:not(button) {
+  margin-right: 12px;
+}
+
+/* 주황은 아직 깃허브에 없는 것에만 쓴다 */
+.unsynced {
+  color: var(--unsynced);
+  font-size: 12px;
+}
+
+.topbar .unsynced {
+  flex: none;
+  margin: 0 8px;
+}

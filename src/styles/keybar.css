@@ -1,0 +1,44 @@
+/* 기호줄. 폰 키보드의 한 줄처럼 보인다. 버튼끼리 붙어 있어 어디를 눌러도 글쇠 하나가 눌린다 */
+.keybar {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  padding: 0 2px var(--safe-bottom);
+  background: var(--tray);
+}
+
+.keybar-key {
+  position: relative;
+  z-index: 0;
+  min-width: 0;
+  height: 48px;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 20px;
+}
+
+/* Tab */
+.keybar-key:first-child {
+  font-size: 13px;
+}
+
+.keybar-key::before {
+  position: absolute;
+  inset: 4px 2px 5px;
+  z-index: -1;
+  border-radius: 4px;
+  background: var(--key);
+  box-shadow: 0 1px var(--key-edge);
+  content: '';
+}
+
+.keybar-key:active {
+  background: none;
+  transform: translateY(1px);
+}
+
+.keybar-key:active::before {
+  background: color-mix(in srgb, var(--key) 65%, var(--key-edge));
+  box-shadow: none;
+}

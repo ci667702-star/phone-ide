@@ -1,0 +1,128 @@
+:root {
+  /* 화면 맨 아래에 비워 둘 높이. 키보드가 열려 있으면 그 자리는 키보드에 가려 있다 */
+  --safe-bottom: env(safe-area-inset-bottom);
+}
+
+:root[data-keyboard='open'] {
+  --safe-bottom: 0px;
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+/* 아래로 당겨도 새로고침되지 않게 한다. 어느 쪽을 보는지는 브라우저마다 다르다 */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 16px / 1.5 var(--font-ui);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* 문장은 낱말에서, 긴 이름과 경로는 아무 데서나 줄이 바뀐다 */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* display를 정한 요소도 hidden이면 숨는다 */
+[hidden] {
+  display: none !important;
+}
+
+h1,
+h2,
+p,
+ol,
+ul {
+  margin: 0;
+}
+
+ol,
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--focus);
+  font: inherit;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 비치는 색이라, 목록 위쪽 줄에서 버튼과 겹친 긴 제목도 그대로 읽힌다 */
+button:where(:enabled):active {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+button:disabled {
+  color: var(--soft);
+}
+
+/* 다음 단계로 가는 버튼 */
+.primary {
+  padding: 0 16px;
+  background: var(--focus);
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.primary:active {
+  background: color-mix(in srgb, var(--focus) 85%, var(--ink));
+}
+
+.primary:disabled {
+  background: var(--line);
+  color: var(--soft);
+}
+
+/* 글을 쓰는 칸. 라디오 버튼은 브라우저의 모양을 그대로 쓴다 */
+input:where(:not([type='radio'])) {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: inherit;
+  /* 16px보다 작으면 아이폰이 화면을 확대한다 */
+  font: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+input::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  /* 화면 가장자리에 붙은 것도 잘리지 않는다 */
+  outline-offset: -2px;
+}
+
+.primary:focus-visible {
+  outline-offset: 2px;
+}

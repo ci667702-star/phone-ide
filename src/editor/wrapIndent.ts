@@ -1,4 +1,4 @@
-// 꺾인 줄이 제 줄의 들여쓰기 아래에 이어지게 한다. 줄마다 --hang(글자 수)만 알려 주고 모양은 styles.css가 만든다
+// 꺾인 줄이 제 줄의 들여쓰기 아래에 이어지게 한다. 줄마다 --hang(글자 수)만 알려 주고 모양은 styles/editor.css가 만든다
 import { RangeSetBuilder, type Extension } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 

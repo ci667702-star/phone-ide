@@ -1,0 +1,30 @@
+/* 알림. 오류는 danger, 새 버전은 보통 글자색이다 */
+.notice,
+.update-notice {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding: 0 4px 0 16px;
+}
+
+.notice p,
+.update-notice p {
+  grid-column: 1;
+  padding: 10px 0;
+}
+
+.notice button,
+.update-notice button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.notice,
+[role='alert'] {
+  color: var(--danger);
+}
+
+.update-notice p + p {
+  padding-top: 0;
+}

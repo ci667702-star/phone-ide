@@ -1,0 +1,60 @@
+/* 위쪽 줄. 양옆 4px에 글자 버튼의 안쪽 12px를 더하면 여백 16px이다 */
+.topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 4px;
+}
+
+.topbar > button {
+  flex: none;
+}
+
+/* 제목이 한 줄을 다 쓰고, 오른쪽 버튼은 그 아랫줄에 놓인다. 아랫줄이 없으면 제목 옆이다 */
+.file-list > header,
+.repo-picker > header {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-content: start;
+  min-height: 52px;
+  padding: 4px 4px 0;
+}
+
+.file-list-title,
+.repo-picker-title {
+  display: contents;
+}
+
+:is(.file-list-title, .repo-picker-title) > :is(h1, h2) {
+  grid-area: 1 / 2 / 2 / -1;
+  padding: 7px 12px 0 0;
+}
+
+:is(.file-list-title, .repo-picker-title) > p {
+  grid-area: 2 / 2;
+  padding-bottom: 12px;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+:is(.file-list-title, .repo-picker-title):first-child > * {
+  padding-left: 12px;
+}
+
+:is(.file-list, .repo-picker) > header > button {
+  grid-area: 1 / 3 / span 2;
+  align-self: end;
+}
+
+:is(.file-list, .repo-picker) > header > button:first-child {
+  grid-column: 1;
+  align-self: start;
+}
+
+/* ☰와 ✕ */
+:is(.topbar, .file-list > header, .repo-picker > header, .changes > header) > button:first-child {
+  color: var(--ink);
+  font-size: 20px;
+}

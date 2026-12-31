@@ -1,0 +1,85 @@
+/* 연결 */
+.connect {
+  padding: 11px 16px calc(16px + var(--safe-bottom));
+}
+
+.connect-steps {
+  margin-top: 24px;
+  counter-reset: step;
+}
+
+.connect-steps > li {
+  position: relative;
+  padding-left: 24px;
+  counter-increment: step;
+}
+
+.connect-steps > li + li {
+  margin-top: 32px;
+}
+
+.connect-steps > li::before {
+  position: absolute;
+  left: 0;
+  font-weight: 600;
+  content: counter(step);
+}
+
+.connect-steps h2,
+.connect-steps label {
+  display: block;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.connect-steps a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--focus);
+  text-decoration: none;
+  touch-action: manipulation;
+}
+
+.connect-steps form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.connect-steps :is(label, input, .notice) {
+  flex: 1 0 100%;
+}
+
+.connect-steps input {
+  margin-top: -4px;
+}
+
+.connect-steps .notice {
+  margin: -8px 0;
+  padding: 0;
+}
+
+.connect-steps .notice button {
+  margin-right: -12px;
+}
+
+.connect-steps form + p {
+  margin-top: 12px;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.connect > button {
+  margin: 24px 0 0 -12px;
+}
+
+.connect [role='status'] {
+  color: var(--soft);
+}

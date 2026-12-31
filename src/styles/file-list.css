@@ -1,0 +1,93 @@
+/* 파일 목록. 편집기를 덮는다. 줄만 스크롤되어 오류와 검색 칸은 늘 보인다. 키보드 때문에 그럴 자리도 없으면 통째로 스크롤된다 */
+.file-list {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background: var(--paper);
+}
+
+/* ＋ 새 파일 */
+.file-list [aria-expanded] {
+  flex: none;
+  align-self: flex-start;
+  padding: 0 16px;
+}
+
+.file-list > p {
+  padding: 0 16px 8px;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.new-file {
+  flex: none;
+  padding: 0 16px 16px;
+}
+
+.new-file label {
+  display: block;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.new-file input {
+  width: 100%;
+  margin: 4px 0 8px;
+}
+
+.new-file p {
+  margin-bottom: 8px;
+}
+
+.file-rows {
+  flex: 1;
+  /* 줄이 몇 개는 보이게 남긴다. 그보다 낮아지면 목록이 통째로 스크롤된다 */
+  min-height: 96px;
+  overflow-y: auto;
+  padding-bottom: var(--safe-bottom);
+  border-top: 1px solid var(--line);
+}
+
+/* 이름의 왼쪽 끝이 한 줄로 서고, 폴더와 ●가 붙은 이름은 안쪽에서 시작한다 */
+.file-row,
+.branches button:has(.unsynced) {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  align-content: center;
+  align-items: center;
+}
+
+.file-name {
+  grid-column: 1 / -1;
+}
+
+.unsynced + .file-name {
+  grid-column: 2;
+}
+
+.file-folder {
+  grid-column: 2;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+/* 누른 줄이 손가락 밑에서 밀리지 않게, 목록이 보이는 동안에는 맨 아래에 겹쳐 띄운다 */
+.file-list > [role='status'],
+.repo-picker > [role='status']:has(~ ul) {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 12px 16px calc(12px + var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--soft);
+  font-size: inherit;
+}
+
+/* 낮은 화면에서 목록이 통째로 스크롤돼도 따라 올라가지 않는다 */
+.file-list > [role='status'] {
+  position: fixed;
+}

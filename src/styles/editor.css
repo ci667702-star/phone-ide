@@ -1,0 +1,88 @@
+/* 편집기 */
+.editor {
+  flex: 1;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+/* 꺾인 줄은 --hang 글자만큼 들여 잇는다(editor/wrapIndent.ts). 고른 글자를 그리는 CodeMirror도 이 방식을 안다 */
+.editor .cm-line {
+  padding: 0 8px 0 calc(4px + var(--hang, 0) * 1ch);
+  text-indent: calc(var(--hang, 0) * -1ch);
+}
+
+.editor .cm-gutters {
+  border: 0;
+  background: var(--surface);
+  color: var(--soft);
+}
+
+.editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 24px;
+}
+
+/* 고른 글자의 배경은 글자 뒤에 깔리므로, 지금 줄의 배경은 비쳐 보여야 한다 */
+.editor .cm-activeLine {
+  background: color-mix(in srgb, var(--line) 40%, transparent);
+}
+
+.editor .cm-cursor {
+  margin-left: -1px;
+  border-left: 2px solid var(--ink);
+}
+
+.editor .cm-selectionBackground,
+.editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: color-mix(in srgb, var(--focus) 25%, transparent);
+}
+
+/* 고른 글자는 배경이 어떤 색이든 읽혀야 한다 */
+.editor .cm-line::selection,
+.editor .cm-line ::selection {
+  color: var(--ink);
+}
+
+.editor .cm-editor.cm-focused .cm-matchingBracket {
+  background: var(--line);
+}
+
+/* 여는 괄호를 칠 때마다 짝이 없다고 번쩍이면 거슬린다 */
+.editor .cm-editor.cm-focused .cm-nonmatchingBracket {
+  background: none;
+}
+
+.tok-keyword,
+.tok-bool {
+  color: var(--code-keyword);
+}
+
+.tok-string,
+.tok-string2 {
+  color: var(--code-string);
+}
+
+.tok-comment {
+  color: var(--code-comment);
+}
+
+.tok-number,
+.tok-literal {
+  color: var(--code-number);
+}
+
+.tok-typeName,
+.tok-className,
+.tok-namespace {
+  color: var(--code-type);
+}
+
+.tok-meta {
+  color: var(--code-meta);
+}

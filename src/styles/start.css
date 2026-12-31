@@ -1,0 +1,20 @@
+/* 아직 보여줄 것이 없는 화면 */
+.start > p,
+.open-file > [role='status'],
+.repo-picker > [role='status'] {
+  padding: 14px 16px;
+  color: var(--soft);
+}
+
+.start > button {
+  margin-left: 4px;
+}
+
+/* 다른 탭에 넘긴 뒤의 화면 */
+.stopped {
+  padding: 14px 16px;
+}
+
+.stopped > button {
+  margin-top: 16px;
+}
