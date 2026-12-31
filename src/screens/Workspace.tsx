@@ -1,7 +1,7 @@
 import type { EditorView } from '@codemirror/view'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { createAutosave } from '../editor/autosave'
+import { createAutosave, saveEverything } from '../editor/autosave'
 import { Editor } from '../editor/Editor'
 import { KeyBar } from '../editor/KeyBar'
 import { AuthError, type GitHub } from '../github/client'
@@ -11,6 +11,7 @@ import { newPathError, rememberOpenFile } from '../store/workspace'
 import { Changes, ChangesButton } from './Changes'
 import { FileList, fileName, Unsynced } from './FileList'
 import { errorText, Notice } from './Notice'
+import { useAfterBreak } from './useAfterBreak'
 import { useBackToClose } from './useBackToClose'
 import { useCommit } from './useCommit'
 import { useLatestJob } from './useLatestJob'
@@ -79,6 +80,18 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   }, [changesOpen])
   const commit = useCommit({ gh, session, flush, onCommitted: refreshDrafts, onAuthError })
 
+  useAfterBreak(() => void refreshAfterBreak().catch(() => {}))
+  /** 편집기와 새 파일에 들어온 입력의 수 */
+  const inputs = useRef(0)
+  // 다시 열어도 되는지는 읽고 저장하는 동안에도 바뀐다. 화면이 사라졌으면 null이다
+  const latest = useRef<{ hidden: boolean; commit: typeof commit } | null>(null)
+  useLayoutEffect(() => {
+    latest.current = { hidden, commit }
+    return () => {
+      latest.current = null
+    }
+  })
+
   useEffect(() => {
     if (initialPath === null) void refreshDrafts()
     else void openFile(initialPath)
@@ -136,7 +149,12 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   }
 
   function makeOpenFile(path: string, text: string, editorKey = 0): OpenFile {
-    const file: OpenFile = { path, text, editorKey, autosave: createAutosave((latest) => save(file, latest)) }
+    const autosave = createAutosave((latest) => save(file, latest))
+    const change = (text: string) => {
+      inputs.current++
+      autosave.change(text)
+    }
+    const file: OpenFile = { path, text, editorKey, autosave: { ...autosave, change } }
     return file
   }
 
@@ -292,6 +310,27 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       if (!changesShown.current) setUndoFailed(path)
       throw e
     }
+  }
+
+  /** 오래 쉬었다 돌아왔으면, 브랜치가 바뀌었고 잃을 것이 없을 때만 새로 연다. 같으면 보던 자리를 둔다 */
+  async function refreshAfterBreak() {
+    const typed = inputs.current
+    // 초안을 읽은 뒤의 것을 봐야 하므로 순서를 바꾸지 않는다
+    const somethingToLose = async () => {
+      if ((await session.drafts()).length > 0 || inputs.current !== typed) return true
+      const now = latest.current
+      if (!now || now.hidden) return true
+      const { locked, unseen, awaitsPullRequest } = now.commit
+      // locked는 올리는 중이거나 올린 커밋이 정리되지 않은 때다
+      return locked || unseen || awaitsPullRequest
+    }
+
+    if (await somethingToLose()) return
+    const { repo, branch, tree } = session.workspace()
+    if ((await gh.loadTree(repo, branch)).headSha === tree.headSha) return
+    await saveEverything()
+    if (await somethingToLose()) return
+    location.reload()
   }
 
   // 되돌리는 동안 버린 글을 다시 열거나 이어 쓰면, 그 글이 되살아나거나 새로 친 글자까지 버려진다
