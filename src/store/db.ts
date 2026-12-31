@@ -1,4 +1,4 @@
-import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from 'idb'
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore, type StoreNames } from 'idb'
 import type { Tree } from '../github/client'
 
 export type Draft = {
@@ -21,9 +21,23 @@ interface Schema extends DBSchema {
 // token, last 저장소는 값이 하나뿐이다
 const ONLY = 'only'
 
+// 다른 탭에 편집을 넘겼다. 새로고침해야 풀린다
+let stopped = false
+
+/** 이제부터 이 페이지는 폰에 아무것도 쓰지 않는다. 여기에 남은 옛 글이 다른 탭에서 쓴 글을 덮으면 안 된다 */
+export function stopWriting(): void {
+  stopped = true
+}
+
+/** 폰에 쓰는 일은 IndexedDB든 localStorage든 모두 여기를 지난다. 쓰기 시작하는 바로 그때 불러야 한다 */
+export function write<T>(start: () => T): T {
+  if (stopped) throw new Error('다른 탭에서 편집하고 있어 저장하지 않습니다')
+  return start()
+}
+
 let connection: Promise<IDBPDatabase<Schema>> | undefined
 
-function open() {
+function connect() {
   connection ??= openDB<Schema>('phone-ide', 1, {
     upgrade(db) {
       db.createObjectStore('token')
@@ -47,6 +61,15 @@ function open() {
   return connection
 }
 
+/** 읽을 때 쓴다. 이 연결로는 쓸 수 없다 */
+const open = (): Promise<Pick<IDBPDatabase<Schema>, 'get' | 'getAll'>> => connect()
+
+/** 쓰는 트랜잭션을 연다 */
+async function openToWrite<Stores extends StoreNames<Schema>[]>(...stores: Stores) {
+  const db = await connect()
+  return write(() => db.transaction(stores, 'readwrite'))
+}
+
 // 배열 키는 어떤 문자열보다 뒤라서, 이 범위는 [repo, branch, 아무 경로]만 담는다
 function draftsOf(repo: string, branch: string) {
   return IDBKeyRange.bound([repo, branch], [repo, branch, []])
@@ -57,15 +80,17 @@ export async function getToken(): Promise<string | null> {
 }
 
 export async function setToken(t: string): Promise<void> {
-  await (await open()).put('token', t, ONLY)
+  const tx = await openToWrite('token')
+  await Promise.all([tx.store.put(t, ONLY), tx.done])
 }
 
 export async function clearToken(): Promise<void> {
-  await (await open()).delete('token', ONLY)
+  const tx = await openToWrite('token')
+  await Promise.all([tx.store.delete(ONLY), tx.done])
 }
 
 export async function saveWorkspace(w: SavedWorkspace): Promise<void> {
-  const tx = (await open()).transaction(['workspaces', 'last'], 'readwrite')
+  const tx = await openToWrite('workspaces', 'last')
   await Promise.all([
     tx.objectStore('workspaces').put(w),
     tx.objectStore('last').put([w.repo, w.branch], ONLY),
@@ -83,9 +108,9 @@ export async function getLastWorkspace(): Promise<SavedWorkspace | null> {
 }
 
 // 화면이 사라지는 중(pagehide)에 온 저장도 남도록, 요청하자마자 commit한다
-async function writeDraft(write: (drafts: IDBPObjectStore<Schema, ['drafts'], 'drafts', 'readwrite'>) => Promise<unknown>) {
-  const tx = (await open()).transaction('drafts', 'readwrite')
-  const written = write(tx.store)
+async function writeDraft(request: (drafts: IDBPObjectStore<Schema, ['drafts'], 'drafts', 'readwrite'>) => Promise<unknown>) {
+  const tx = await openToWrite('drafts')
+  const written = request(tx.store)
   tx.commit()
   await Promise.all([written, tx.done])
 }
@@ -102,7 +127,7 @@ export async function listDrafts(repo: string, branch: string): Promise<Draft[]>
 export async function settleCommit(committed: Draft[], next: SavedWorkspace): Promise<void> {
   const { repo, branch } = committed[0]
   // 트랜잭션 안에서는 IndexedDB 요청만 기다린다. 다른 것을 기다리면 트랜잭션이 먼저 닫힌다
-  const tx = (await open()).transaction(['drafts', 'workspaces', 'last'], 'readwrite')
+  const tx = await openToWrite('drafts', 'workspaces', 'last')
   try {
     const drafts = tx.objectStore('drafts')
     const stored = new Map((await drafts.getAll(draftsOf(repo, branch))).map((d) => [d.path, d]))

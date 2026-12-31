@@ -1,5 +1,5 @@
 import { NetworkError, type GitHub, type Repo } from '../github/client'
-import { getWorkspace, listDrafts, type SavedWorkspace } from './db'
+import { getWorkspace, listDrafts, write, type SavedWorkspace } from './db'
 
 /**
  * 커밋 안 한 변경이 있으면 처음 연 커밋을 그대로, 없으면 브랜치의 지금 커밋을 연다.
@@ -40,7 +40,7 @@ const OPEN_FILE = 'phone-ide:open'
 
 export function rememberOpenFile(repo: string, path: string): void {
   try {
-    localStorage.setItem(OPEN_FILE, JSON.stringify([repo, path]))
+    write(() => localStorage.setItem(OPEN_FILE, JSON.stringify([repo, path])))
   } catch {
     // 못 적으면 다음에 파일 대신 목록이 열릴 뿐이다
   }
