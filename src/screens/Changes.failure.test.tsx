@@ -512,6 +512,28 @@ describe('답을 받지 못한 커밋', () => {
     expect(await recorded()).toEqual([])
   })
 
+  // 다른 브랜치를 골라 두면, 앞선 요청이 뒤늦게 올라갔을 때 같은 변경이 두 브랜치에 남는다
+  test('지금 브랜치에 보낸 것이 올라가지 않았으면, 앱을 껐다 켜도 지금 브랜치에 바로를 골라 둔다', async () => {
+    await loseRequest('main')
+    restartApp()
+    await openChanges('변경 1')
+    await waitFor(() => expect(commitButton().disabled).toBe(false))
+    expect(toCurrent().checked).toBe(true)
+  })
+
+  test('그사이 브랜치를 새로 읽었으면, 지금 브랜치에 바로를 골라 두지 않는다', async () => {
+    await loseRequest('main')
+    await discard('A.java')
+    await screen.findByText('고친 파일이 없어요')
+    gh.moveBranch('me/apco', 'main', { ...files, [B]: '남이 고침' })
+    restartApp()
+    type(await editorWith('class A {}\n'), '// 새 일')
+    leavePage()
+    await openChanges('변경 1')
+    await waitFor(() => expect(screen.queryByText(CHECKING)).toBeNull())
+    expect(toNew().checked).toBe(true)
+  })
+
   test('이름을 바꿔 새로 보낸 것도 답을 받지 못했으면, 앱을 껐다 켜도 나중 이름이 남아 있다', async () => {
     await loseRequest()
     await fill(newBranch(), 'feat/b')

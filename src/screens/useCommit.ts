@@ -164,6 +164,9 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       // 앞선 요청이 이제야 올라갈 수도 있다. 이름이 바뀌면 같은 변경이 두 브랜치에 올라간다
       setPicked('new')
       setTypedName(newest.next.branch)
+    } else if (newest.drafts.length > 0) {
+      // 초안이 없으면 그 뒤에 브랜치를 새로 읽은 것이다. 보낸 적 없는 새 일에 지금 브랜치를 골라 두지 않는다
+      setPicked('current')
     }
     await run('check', async () => {
       const found = await findLanded()
