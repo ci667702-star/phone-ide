@@ -200,6 +200,8 @@ describe('커밋', () => {
 
   test('메시지가 비었으면 커밋 버튼이 꺼진다. 변경이 없어지면 칸도 사라지고, 다시 고치면 적던 대로 돌아온다', async () => {
     await openApp({ open: A, drafts: [editedA] })
+    // 파일이 열리기 전에 변경 화면을 누르면 파일은 열리지 않는다
+    await editorWith(editedA.text)
     await openChanges()
     expect(commitButton().disabled).toBe(true)
     await fill(message(), ' \n ')
@@ -557,6 +559,7 @@ describe('커밋', () => {
 
     test('다른 레포에서는 보이지 않는다. 돌아오면 그대로 있다', async () => {
       await openApp({ open: A, drafts: [editedA] })
+      await editorWith(editedA.text)
       await openChanges()
       await fill(message(), 'apco에 쓰다 만')
       await closeChanges()

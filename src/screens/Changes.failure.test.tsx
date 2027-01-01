@@ -618,6 +618,8 @@ describe('답을 받지 못한 커밋', () => {
   const commitAgain = () => user.click(commitButton())
   async function restartAndLook() {
     restartApp()
+    // 파일이 열리기 전에 변경 화면을 누르면 파일은 열리지 않는다
+    await screen.findByRole('textbox', { name: '코드 편집기' })
     await openChanges('커밋 결과')
   }
 
@@ -682,6 +684,8 @@ describe('답을 받지 못한 커밋', () => {
     const release = hold('GET git/ref/heads/feat/a')
     restartApp()
     const view = await editorWith('class A {}\n')
+    // 편집기가 나와도 켜면서 초안을 읽는 중일 수 있다. 다 읽어야 깃허브에 묻는다
+    await waitFor(() => expect(sent('GET git/ref/heads/feat/a')).toHaveLength(1))
     return { view, release }
   }
 

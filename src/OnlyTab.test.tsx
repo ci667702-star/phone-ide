@@ -268,18 +268,23 @@ test.each([
   expect(await gh.listBranches('me/apco')).not.toContain('feat/a')
 })
 
-test('멈추기 전에 보낸 마지막 요청으로 커밋이 올라가도, 폰에 정리하지 않는다', async () => {
+/** 첫 탭이 보낸 커밋이, 둘째 탭이 넘겨받고 지난 커밋을 확인한 뒤에야 올라간다. 확인하기 전에 올라가면 둘째 탭이 바로 정리한다 */
+async function landAfterTakeOver() {
   const { release } = await takeOverDuring('POST git/refs')
+  await waitFor(() => expect(sent('GET git/ref/heads/feat/a')).toHaveLength(1))
+  await settle()
   release()
   await waitFor(async () => expect(await gh.listBranches('me/apco')).toContain('feat/a'))
+}
+
+test('멈추기 전에 보낸 마지막 요청으로 커밋이 올라가도, 폰에 정리하지 않는다', async () => {
+  await landAfterTakeOver()
   await settle()
   expect(await stored()).toMatchObject({ branch: 'main', texts: [editedA.text] })
 })
 
 test('멈춘 탭이 올린 커밋은 넘겨받은 탭이 찾아 정리한다. 같은 변경을 또 올리지 않는다', async () => {
-  const { release } = await takeOverDuring('POST git/refs')
-  release()
-  await waitFor(async () => expect(await gh.listBranches('me/apco')).toContain('feat/a'))
+  await landAfterTakeOver()
   await openChanges('변경 1')
   await user.click(commitButton())
   await committedTo('feat/a')
