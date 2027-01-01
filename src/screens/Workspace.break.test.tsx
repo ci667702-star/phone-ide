@@ -1,5 +1,5 @@
 // 오래 쉬었다 돌아오면, 잃을 것이 없고 브랜치가 바뀌었을 때만 다시 연다
-import { waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import type { MockInstance } from 'vitest'
 import { AuthError, NetworkError, type Tree } from '../github/client'
 import {
@@ -8,22 +8,27 @@ import {
   breakStorage,
   closeChanges,
   committedTo,
+  discard,
   editedA,
   editorWith,
   files,
+  findButton,
   gh,
   hold,
   openApp,
   openChanges,
   fill,
   message,
+  newBranch,
   readyToCommit,
+  restartApp,
   settle,
   tap,
   toCurrent,
   type,
   user,
   commitButton,
+  UNCONFIRMED,
 } from './test-changes'
 
 const reload = vi.fn()
@@ -194,6 +199,30 @@ test('커밋하는 중이면 다시 열지 않는다', async () => {
   expect(reload).not.toHaveBeenCalled()
   release()
   await settle()
+})
+
+// 손으로 되돌려서 초안은 없고, 보낸 커밋의 기록만 폰에 남았다
+test('답을 받지 못한 커밋이 올라갔는지 확인하는 중이면 다시 열지 않는다', async () => {
+  await readyToCommit()
+  await fill(newBranch(), 'feat/a')
+  gh.loseNextAnswer(new NetworkError())
+  await user.click(commitButton())
+  await screen.findByText(UNCONFIRMED)
+  await discard('A.java')
+  await screen.findByText('고친 파일이 없어요')
+  const release = hold('GET git/ref/heads/feat/a')
+  restartApp()
+  await editorWith('class A {}\n')
+  moveMain()
+  await comeBack()
+  expect(reload).not.toHaveBeenCalled()
+
+  // 찾아서 정리했다. 결과를 아직 보지 않았다
+  release()
+  await findButton('커밋 결과')
+  gh.moveBranch('me/apco', 'feat/a', files)
+  await comeBack()
+  expect(reload).not.toHaveBeenCalled()
 })
 
 test('만들지 않은 PR이 있으면 다시 열지 않는다', async () => {
