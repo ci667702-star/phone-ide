@@ -53,7 +53,14 @@
   align-self: start;
 }
 
-/* ☰와 ✕ */
+/* 로그아웃과 편집으로 돌아가기가 함께 있으면, 잘못 눌러 로그아웃하지 않게 반대쪽 아랫줄에 둔다 */
+.repo-picker > header > button:not(:first-child, :last-child) {
+  grid-area: 2 / 1 / auto / 3;
+  justify-self: start;
+  margin-top: -12px;
+}
+
+/* ← */
 :is(.topbar, .file-list > header, .repo-picker > header, .changes > header) > button:first-child {
   color: var(--ink);
   font-size: 20px;

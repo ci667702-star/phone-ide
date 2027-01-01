@@ -236,7 +236,7 @@ describe('커밋', () => {
       // 닫아도 다시 열 수 있다. 레포는 아직 떠날 수 없다
       await closeChanges()
       await tap('파일 목록')
-      expect(button('레포 바꾸기')!.disabled).toBe(true)
+      expect(button('브랜치 목록')!.disabled).toBe(true)
       await openChanges('커밋 결과')
       broken.mockRestore()
       await tap('다시 시도')
@@ -797,7 +797,7 @@ describe('답을 받지 못한 커밋', () => {
     expect(sent('POST git/commits')).toHaveLength(1)
   })
 
-  test('확인하는 동안에는 커밋, 되돌리기, 레포 바꾸기만 기다린다. 편집은 이어서 하고 메시지도 적는다', async () => {
+  test('확인하는 동안에는 커밋, 되돌리기, 위 화면으로 가기만 기다린다. 편집은 이어서 하고 메시지도 적는다', async () => {
     await loseAnswer()
     const release = hold('GET git/ref/heads/feat/a')
     restartApp()
@@ -812,7 +812,7 @@ describe('답을 받지 못한 커밋', () => {
     await fill(message(), '다음 커밋')
     await closeChanges()
     await tap('파일 목록')
-    expect(button('레포 바꾸기')!.disabled).toBe(true)
+    expect(button('브랜치 목록')!.disabled).toBe(true)
     // 걸린 연결에서는 몇 분이 걸릴 수 있어, 왜 꺼져 있는지 알린다
     expect(screen.getByText(CHECKING).getAttribute('role')).toBe('status')
     await tap(/B\.java/)
@@ -879,13 +879,12 @@ describe('답을 받지 못한 커밋', () => {
     expect(await drafts('main')).toEqual([])
   })
 
-  /** 레포 바꾸기로 이 레포의 다른 브랜치를 연다 */
+  /** 이 레포의 다른 브랜치를 연다 */
   async function openBranch(name: RegExp) {
     if (!listIsOpen()) await tap('파일 목록')
-    await tap('레포 바꾸기')
-    await tap(/^me\/apco/)
+    await tap('브랜치 목록')
     await tap(name)
-    await findButton('레포 바꾸기')
+    await findButton('브랜치 목록')
   }
 
   test('그 브랜치를 열어 이어서 커밋했으면, 돌아와 앞선 커밋을 찾아도 폰에 있는 새 커밋을 옛것으로 바꾸지 않는다', async () => {

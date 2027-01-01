@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect } from 'react'
+import { createContext, useContext, useEffectEvent, useLayoutEffect } from 'react'
 
 // 열린 화면 수만큼 히스토리 항목을 쌓아 둔다. 항목에는 몇 번째인지만 적고 어느 화면의 것인지는 적지 않는다.
 // 그래서 한 화면을 닫는 순간 다른 화면이 열리면 히스토리를 건드리지 않고 항목을 물려준다
@@ -48,6 +48,9 @@ window.addEventListener('popstate', (event) => {
   removeEntriesLater()
 })
 
+/** 다른 탭에 넘기고 멈췄는지. 멈춘 화면은 모두 가려져 있어, 뒤로 가기로 닫으면 아무 일도 없는 것처럼 보인다 */
+export const StoppedContext = createContext(false)
+
 /**
  * open인 동안 폰의 뒤로 가기가 앱을 나가지 않고 onClose를 부른다. 화면의 닫기 버튼은 돌려받은 함수를 부른다.
  * onClose는 화면을 꼭 닫아야 한다. 닫지 않으면 항목을 다시 쌓지만, 누르지 않고 쌓은 항목이라 크롬의 다음 뒤로 가기는 앱을 나간다.
@@ -55,12 +58,14 @@ window.addEventListener('popstate', (event) => {
  * 닫으면서 바로 location.reload()를 부르면 항목을 거두는 이동이 새로고침을 취소한다. 새로고침할 때는 화면을 닫지 않는다
  */
 export function useBackToClose(open: boolean, onClose: () => void): () => void {
+  const stopped = useContext(StoppedContext)
+  const closable = open && !stopped
   const close = useEffectEvent(onClose)
   // 화면이 보이기 전에 쌓아야, 보자마자 누른 뒤로 가기도 화면을 닫는다
   useLayoutEffect(() => {
     // 화면을 연 채 새로고침했으면 그 항목이 남아 있다
     removeEntriesLater()
-    if (!open) return
+    if (!closable) return
     screens.push(close)
     addEntries()
     return () => {
@@ -68,6 +73,6 @@ export function useBackToClose(open: boolean, onClose: () => void): () => void {
       entered = Math.min(entered, screens.length)
       removeEntriesLater()
     }
-  }, [open])
+  }, [closable])
   return onClose
 }

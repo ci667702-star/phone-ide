@@ -10,6 +10,8 @@ import { App } from '../App'
 import type { GitHub } from '../github/client'
 import { putDraft, saveWorkspace, setToken, type Draft } from '../store/db'
 
+export { comeFromAnotherPage, pressBack, settle } from '../test-back'
+
 export const BAD_TOKEN = '토큰이 맞지 않거나 만료됐어요'
 export const NOT_SAVED = '폰에 저장하지 못했어요. 이 화면을 닫지 마세요'
 export const CONFLICT = '그사이 브랜치가 바뀌었어요. 새 브랜치에 커밋해 주세요'
@@ -119,9 +121,6 @@ export function type(view: EditorView, text: string) {
 /** 다른 앱으로 넘어간다. 자동 저장이 기다리지 않고 저장한다 */
 export const leavePage = () => window.dispatchEvent(new Event('pagehide'))
 
-/** 앱이 하던 일을 마칠 틈을 준다 */
-export const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
-
 /** 폰의 이 저장소에는 쓰지 못하게 한다. mockRestore를 부르면 다시 쓸 수 있다 */
 export function breakStorage(store: string) {
   const { put } = IDBObjectStore.prototype
@@ -169,7 +168,7 @@ export async function openChanges(name: string | RegExp = /^변경 \d+$/) {
 }
 
 export async function closeChanges() {
-  await user.click(changes().getByRole('button', { name: '닫기' }))
+  await user.click(changes().getByRole('button', { name: '뒤로' }))
   await waitFor(() => expect(changesScreen()).toBeNull())
 }
 

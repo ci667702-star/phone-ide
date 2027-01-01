@@ -17,11 +17,14 @@ import {
   hold,
   openApp,
   openChanges,
+  pressBack,
   fill,
   message,
   newBranch,
   readyToCommit,
+  request,
   restartApp,
+  sent,
   settle,
   tap,
   toCurrent,
@@ -164,10 +167,10 @@ test('쉬기 전에 저장하지 못한 글이 있으면 다시 열지 않는다
   await editorWith('class A {}\n// 저장 못 함')
 })
 
-test('레포 화면이 떠 있으면 다시 열지 않는다', async () => {
+test('브랜치를 고르는 중이면 다시 열지 않는다', async () => {
   await opened()
   await tap('파일 목록')
-  await tap('레포 바꾸기')
+  await tap('브랜치 목록')
   moveMain()
   await comeBack()
   expect(reload).not.toHaveBeenCalled()
@@ -177,7 +180,7 @@ test('연결 화면이 떠 있으면 다시 열지 않는다', async () => {
   await opened()
   await tap('파일 목록')
   gh.failWith(new AuthError())
-  await tap('레포 바꾸기')
+  await tap('브랜치 목록')
   await waitFor(() => expect(document.body.textContent).toContain('토큰이 맞지 않거나'))
   gh.failWith(null)
   moveMain()
@@ -185,13 +188,13 @@ test('연결 화면이 떠 있으면 다시 열지 않는다', async () => {
   expect(reload).not.toHaveBeenCalled()
 })
 
-test('브랜치를 읽는 사이에 레포 화면을 열면 다시 열지 않는다', async () => {
+test('바뀌었는지 읽는 사이에 브랜치를 고르러 가면 다시 열지 않는다', async () => {
   await opened()
   moveMain()
   const release = holdTree()
   await comeBack()
   await tap('파일 목록')
-  await tap('레포 바꾸기')
+  await tap('브랜치 목록')
   release()
   await settle()
   expect(reload).not.toHaveBeenCalled()
@@ -218,8 +221,11 @@ test('답을 받지 못한 커밋이 올라갔는지 확인하는 중이면 다�
   await discard('A.java')
   await screen.findByText('고친 파일이 없어요')
   const release = hold('GET git/ref/heads/feat/a')
+  request.mockClear()
   restartApp()
   await editorWith('class A {}\n')
+  // 파일보다 늦게 시작할 수도 있다
+  await waitFor(() => expect(sent('GET git/ref/heads/feat/a')).toHaveLength(1))
   moveMain()
   await comeBack()
   expect(reload).not.toHaveBeenCalled()
@@ -284,17 +290,12 @@ test('변경 화면이 열려 있으면, 본 결과와 PR 보기가 남아 있�
   expect(reload).toHaveBeenCalledTimes(1)
 })
 
-/** 히스토리가 움직였다. 브라우저는 그때 아직 끝나지 않은 새로고침을 그만둔다 */
-async function moveHistory() {
-  window.dispatchEvent(new PopStateEvent('popstate'))
-  await settle()
-}
-
+// 브라우저는 아직 끝나지 않은 새로고침을 뒤로 가기에 그만둔다
 test('취소된 새로고침은 잃을 것이 없으면 다시 한다', async () => {
   await opened()
   moveMain()
   await comeBack()
-  await moveHistory()
+  await pressBack()
   expect(reload).toHaveBeenCalledTimes(2)
 })
 
@@ -303,6 +304,6 @@ test('취소된 사이에 글을 쳤으면 다시 새로고침하지 않는다',
   moveMain()
   await comeBack()
   type(view, '// 이어서')
-  await moveHistory()
+  await pressBack()
   expect(reload).toHaveBeenCalledTimes(1)
 })

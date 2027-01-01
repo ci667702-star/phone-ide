@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { flushAutosaves, saveEverything } from './editor/autosave'
+import { StoppedContext } from './screens/useBackToClose'
 import { stopWriting } from './store/db'
 import { useOnlyTab } from './useOnlyTab'
 
@@ -33,7 +34,7 @@ export function OnlyTab({ children }: { children: ReactNode }) {
     <>
       {opened && (
         <div className="app" hidden={stopped} inert={stopped}>
-          {children}
+          <StoppedContext value={stopped}>{children}</StoppedContext>
         </div>
       )}
       {stopped && (

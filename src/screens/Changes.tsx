@@ -69,8 +69,8 @@ export function Changes({ branch, drafts, commit, onUndo, onClose }: ChangesProp
   return (
     <section className="changes" aria-label="변경" ref={root}>
       <header>
-        <button type="button" aria-label="닫기" onClick={onClose}>
-          ✕
+        <button type="button" aria-label="뒤로" onClick={onClose}>
+          ←
         </button>
         <h2>{drafts.length > 0 ? `변경 ${drafts.length}` : '변경'}</h2>
       </header>

@@ -1,7 +1,7 @@
 // 앱을 사용자처럼 다루는 테스트의 도구. import하면 테스트마다 새 가짜 깃허브(gh)와 사용자(user)를 준비하고,
 // 끝날 때 콘솔에 아무것도 찍히지 않았는지 확인한다
 import { EditorView } from '@codemirror/view'
-import { act, cleanup, configure, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, configure, render, screen, waitFor } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { createFakeGitHub, type FakeFiles, type FakeGitHub } from '../dev/fakeGitHub'
@@ -9,6 +9,8 @@ import { App } from './App'
 import type { GitHub } from './github/client'
 import { listDrafts, saveWorkspace, setToken } from './store/db'
 import { openWorkspace } from './store/workspace'
+
+export { comeFromAnotherPage, pressBack, settle } from './test-back'
 
 export const TOKEN = 'github_pat_good'
 export const BAD_TOKEN = '토큰이 맞지 않거나 만료됐어요'
@@ -101,6 +103,15 @@ export async function connect(token = TOKEN) {
   await tap('연결하기')
 }
 
+/** 파일 목록에서 레포까지 올라간다 */
+export async function goToRepos() {
+  await tap('브랜치 목록')
+  // 브랜치가 하나뿐이면 저절로 더 올라간다
+  const up = screen.queryByRole('button', { name: '레포 목록' })
+  if (up) await user.click(up)
+  await screen.findByRole('heading', { name: '레포 고르기' })
+}
+
 /** 화면에 보이는 편집기에 이 내용이 들어올 때까지 기다린다 */
 export function editorWith(text: string): Promise<EditorView> {
   return waitFor(() => {
@@ -122,34 +133,12 @@ export function expectSaved(...texts: string[]) {
   return waitFor(async () => expect((await listDrafts('me/apco', 'main')).map((d) => d.text)).toEqual(texts))
 }
 
-/** 앱이 하던 일을 마칠 틈을 준다. 버려야 할 결과가 정말 버려지는지 볼 때 쓴다 */
-export const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
-
 export function type(view: EditorView, text: string) {
   view.dispatch({ changes: { from: view.state.doc.length, insert: text } })
 }
 
 /** 다른 앱으로 넘어간다. 자동 저장이 기다리지 않고 저장한다 */
 export const leavePage = () => window.dispatchEvent(new Event('pagehide'))
-
-const OUTSIDE = '앱을 열기 전의 페이지'
-
-/** 다른 페이지에서 앱으로 온 폰. openApp보다 먼저 부른다 */
-export async function comeFromAnotherPage() {
-  // 앞 테스트의 화면이 거두던 히스토리 항목이 있으면 끝나기를 기다린다
-  await settle()
-  history.pushState(OUTSIDE, '')
-  history.pushState(null, '')
-}
-
-/** 폰의 뒤로 가기를 누른다. 앱을 나갔으면 true */
-export async function pressBack(): Promise<boolean> {
-  // 사람은 바뀐 화면을 보고 누른다. 그때쯤이면 앱이 닫힌 화면의 히스토리 항목을 거둔 뒤다
-  await settle()
-  history.back()
-  await settle()
-  return history.state === OUTSIDE
-}
 
 /** 이 글자로 시작하는 버튼이 그려진 바로 그때, React가 effect를 실행하기도 전에 누른다 */
 export function tapOnceDrawn(text: string) {

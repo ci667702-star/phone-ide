@@ -27,6 +27,7 @@ import {
   NOT_SAVED,
   openApp,
   openChanges,
+  pressBack,
   settle,
   stallDrafts,
   type StoredDraft,
@@ -411,8 +412,8 @@ describe('되돌리기', () => {
     await waitFor(() => expect(changedNames()).toEqual(['A.java']))
     await closeChanges()
     expect(listIsOpen()).toBe(true)
-    // 열린 파일이 없으니 목록은 닫을 수 없다
-    expect(button('닫기')).toBeNull()
+    // 열린 파일이 없으니 돌아갈 편집기가 없다
+    expect(button('편집으로 돌아가기')).toBeNull()
     expect(screen.queryByRole('textbox', { name: '코드 편집기' })).toBeNull()
     expect(button(/New\.java/)).toBeNull()
     leavePage()
@@ -460,6 +461,24 @@ describe('되돌리기', () => {
     await editorWith(editedA.text)
     expect(listIsOpen()).toBe(false)
     expect((await listDrafts('me/apco', 'main')).map((draft) => draft.path)).toEqual([A])
+  })
+
+  test('되돌리는 동안에는 폰의 뒤로 가기로도 목록에서 위로 가지 않는다. 같은 브랜치를 다시 열면 버린 글이 보인다', async () => {
+    await openApp({ open: A, drafts: [editedA, editedB] })
+    await editorWith(editedA.text)
+    await openChanges()
+    const release = await stallDrafts()
+    await discard('B.java')
+    await pressBack()
+    await pressBack()
+    expect(listIsOpen()).toBe(true)
+    await pressBack()
+    expect(screen.queryByText('브랜치를 골라 주세요')).toBeNull()
+
+    release()
+    await findButton('변경 1')
+    await pressBack()
+    await screen.findByText('브랜치를 골라 주세요')
   })
 
   test('화면을 닫은 뒤에 되돌리지 못했으면, 쓰던 글을 이어서 쓸 수 있다', async () => {

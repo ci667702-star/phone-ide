@@ -6,20 +6,21 @@ import type { FileResult, GitHub } from '../github/client'
 import { listDrafts, putDraft, type Draft, type SavedWorkspace } from '../store/db'
 import { createDraftSession, type DraftSession } from '../store/session'
 import { openWorkspace } from '../store/workspace'
-import { settle, tap } from '../test-app'
-import { Workspace } from './Workspace'
+import { comeFromAnotherPage, pressBack, settle, tap } from '../test-app'
+import { Workspace, type Above } from './Workspace'
 
 const apco = { fullName: 'me/apco', defaultBranch: 'main' }
 
-function show(gh: GitHub, session: DraftSession, initialPath: string | null, onChangeRepo = () => {}) {
+function show(gh: GitHub, session: DraftSession, initialPath: string | null, onLeave: (to: Above) => void = () => {}) {
   render(
     <Workspace
       gh={gh}
       session={session}
       initialPath={initialPath}
       hidden={false}
+      left={false}
       onAuthError={() => {}}
-      onChangeRepo={onChangeRepo}
+      onLeave={onLeave}
     />,
   )
 }
@@ -90,28 +91,57 @@ test('자동 저장을 기다리는 중에 화면이 사라지면 친 글자를 
 
 describe('저장이 오래 걸릴 때', () => {
   let finishSaving: () => void
-  let onChangeRepo: () => void
+  let onLeave: (to: Above) => void
 
   // A.java를 고치고 목록을 열었는데, 그 저장이 아직 끝나지 않았다
   beforeEach(async () => {
     const gh = createFakeGitHub({ 'me/apco': { main: { 'A.java': 'a', 'B.java': 'b' } } })
     const session = createDraftSession(await openWorkspace(gh, apco, 'main'))
     vi.spyOn(session, 'save').mockReturnValueOnce(new Promise((resolve) => (finishSaving = resolve)))
-    onChangeRepo = vi.fn()
-    show(gh, session, 'A.java', onChangeRepo)
+    onLeave = vi.fn()
+    await comeFromAnotherPage()
+    show(gh, session, 'A.java', onLeave)
     await waitFor(() => expect(shownText()).toBe('a'))
     editor().dispatch({ changes: { from: 1, insert: '1' } })
     await tap('파일 목록')
   })
 
-  test.each(['B.java', '레포 바꾸기'])('기다리는 동안 목록을 닫으면 떠나지 않는다: %s', async (leave) => {
-    await tap(leave)
+  test.each([
+    ['B.java를 눌렀을 때', () => tap('B.java')],
+    ['←를 눌렀을 때', () => tap('브랜치 목록')],
+    ['폰의 뒤로 가기를 눌렀을 때', pressBack],
+  ])('기다리는 동안 편집으로 돌아가면 떠나지 않는다: %s', async (_, leave) => {
+    await leave()
     await settle()
-    await tap('닫기')
+    expect(onLeave).not.toHaveBeenCalled()
+    await tap('편집으로 돌아가기')
     finishSaving()
     await settle()
     expect(shownText()).toBe('a1')
-    expect(onChangeRepo).not.toHaveBeenCalled()
+    expect(onLeave).not.toHaveBeenCalled()
+    // 떠나려던 것을 그만뒀으니 다시 한 단계씩 되짚는다
+    expect(await pressBack()).toBe(false)
+    await screen.findByRole('button', { name: '브랜치 목록' })
+  })
+
+  test('기다리는 동안 히스토리 항목을 새로 쌓지 않고, 끝나면 떠난다', async () => {
+    const push = vi.spyOn(history, 'pushState')
+    expect(await pressBack()).toBe(false)
+    expect(onLeave).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    finishSaving()
+    await settle()
+    expect(vi.mocked(onLeave).mock.calls).toEqual([['branches']])
+  })
+
+  test('기다리는 동안 또 뒤로 가면 한 단계 더 위로 떠난다', async () => {
+    const push = vi.spyOn(history, 'pushState')
+    await pressBack()
+    expect(await pressBack()).toBe(false)
+    expect(push).not.toHaveBeenCalled()
+    finishSaving()
+    await settle()
+    expect(vi.mocked(onLeave).mock.calls).toEqual([['repos']])
   })
 
   test('저장이 끝나는 바로 그때 바꾼다. 그 틈에 친 글자는 저장에 실패하면 남는 곳이 없다', async () => {

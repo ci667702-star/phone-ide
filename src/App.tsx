@@ -3,10 +3,10 @@ import { ApiError, AuthError, createGitHub, type GitHub, type Repo } from './git
 import { OnlyTab, Opening } from './OnlyTab'
 import { Connect } from './screens/Connect'
 import { errorText, Notice } from './screens/Notice'
-import { RepoPicker } from './screens/RepoPicker'
+import { RepoPicker, type PickedRepo } from './screens/RepoPicker'
 import { useAppHeight } from './screens/useAppHeight'
 import { useLatestJob } from './screens/useLatestJob'
-import { Workspace } from './screens/Workspace'
+import { Workspace, type Above } from './screens/Workspace'
 import { clearToken, getLastWorkspace, getToken, type SavedWorkspace } from './store/db'
 import { keepInstalledStorage } from './store/keepStorage'
 import { createDraftSession, type DraftSession } from './store/session'
@@ -14,7 +14,7 @@ import { lastOpenFile, openWorkspace } from './store/workspace'
 
 type Place =
   | { at: 'start'; error?: unknown }
-  | { at: 'repos'; repos: Repo[] | null; message?: string }
+  | { at: 'repos'; repos: Repo[] | null; branchesOf?: PickedRepo; message?: string }
   | { at: 'workspace' }
 
 /** 열어 둔 작업 공간. 새로 열면 key가 바뀌어, 앞의 화면이 이어지지 않는다 */
@@ -95,8 +95,6 @@ function Screens({ makeGitHub }: { makeGitHub: (token: string) => GitHub }) {
     await clearToken()
     setGh(null)
     setOpened(null)
-    // 로그아웃하는 동안 뒤로 가기로 편집에 돌아갔을 수 있다. 다시 연결하면 레포를 고른다
-    setPlace({ at: 'repos', repos: null })
     setAsking('first')
   }
 
@@ -106,6 +104,10 @@ function Screens({ makeGitHub }: { makeGitHub: (token: string) => GitHub }) {
   }
 
   const pickRepo = () => setPlace({ at: 'repos', repos: null })
+  function leaveWorkspace(opened: Opened, to: Above) {
+    const { repo: fullName, defaultBranch } = opened.session.workspace()
+    setPlace({ at: 'repos', repos: null, branchesOf: to === 'branches' ? { fullName, defaultBranch } : undefined })
+  }
   const onAuthError = () => setAsking('expired')
   const onClose = opened ? backToEditing : undefined
 
@@ -118,8 +120,9 @@ function Screens({ makeGitHub }: { makeGitHub: (token: string) => GitHub }) {
           session={opened.session}
           initialPath={opened.initialPath}
           hidden={asking !== null || place.at !== 'workspace'}
+          left={place.at !== 'workspace'}
           onAuthError={onAuthError}
-          onChangeRepo={pickRepo}
+          onLeave={(to) => leaveWorkspace(opened, to)}
         />
       )}
       {asking && (
@@ -127,8 +130,11 @@ function Screens({ makeGitHub }: { makeGitHub: (token: string) => GitHub }) {
       )}
       {!asking && gh && place.at === 'repos' && (
         <RepoPicker
+          // 빨리 두 번 뒤로 가면, 브랜치 화면이 뜬 뒤에 레포로 가라는 말이 온다
+          key={place.branchesOf ? 'branches' : 'repos'}
           gh={gh}
           repos={place.repos}
+          branchesOf={place.branchesOf}
           message={place.message}
           onOpen={(workspace) => enter(workspace, null)}
           onAuthError={onAuthError}

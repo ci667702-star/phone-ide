@@ -30,6 +30,9 @@ type OpenFile = {
   undone?: Promise<boolean>
 }
 
+/** 파일 목록보다 위에 있는 화면. 브랜치 위에 레포가 있다 */
+export type Above = 'branches' | 'repos'
+
 interface WorkspaceProps {
   gh: GitHub
   session: DraftSession
@@ -37,8 +40,10 @@ interface WorkspaceProps {
   initialPath: string | null
   /** 연결 화면이나 레포 화면이 떠 있는 동안 true. 편집기와 저장 전 글자를 잃지 않게, 없애지 않고 숨긴다 */
   hidden: boolean
+  /** 브랜치나 레포를 고르러 올라가 있는 동안 true. 연결 화면은 이 위에 잠깐 뜬 것이라 아니다 */
+  left: boolean
   onAuthError(): void
-  onChangeRepo(): void
+  onLeave(to: Above): void
 }
 
 /** 쓰던 초안이 있으면 초안을, 없으면 깃허브에서 읽는다. 열 수 없으면 까닭을, 없는 파일이면 null을 돌려준다 */
@@ -58,7 +63,7 @@ async function readContent(
   return { path, mode: entry.mode, baseText: file.text, text: file.text }
 }
 
-export function Workspace({ gh, session, initialPath, hidden, onAuthError, onChangeRepo }: WorkspaceProps) {
+export function Workspace({ gh, session, initialPath, hidden, left, onAuthError, onLeave }: WorkspaceProps) {
   const startJob = useLatestJob()
   const [file, setFile] = useState<OpenFile | null>(null)
   const [view, setView] = useState<EditorView | null>(null)
@@ -69,8 +74,15 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   // 파일을 여는 중. path는 목록에서 누른 파일이다
   const [opening, setOpening] = useState<{ path?: string } | null>(null)
   const [failure, setFailure] = useState<{ text: string; retryPath?: string } | null>(null)
+  // 저장이 끝나기를 기다렸다가 갈 화면
+  const [leavingFor, setLeavingFor] = useState<Above | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
   const [changesOpen, setChangesOpen] = useState(false)
+  // 폰의 뒤로 가기가 한 단계씩 되짚는 길이다: 변경 → 편집기 → 파일 목록 → 브랜치 → 레포.
+  // 브랜치의 항목도 여기서 미리 쌓는다. 뒤로 가서 브랜치 화면이 뜬 다음에 쌓으면, 누르지 않고 쌓은 항목이라 크롬의 다음 뒤로 가기가 앱을 나간다
+  useBackToClose(!left && leavingFor !== 'repos', () => void leave('repos'))
+  useBackToClose(!left && leavingFor === null, () => void leave('branches'))
+  useBackToClose(!left && !listOpen, openList)
   const closeChanges = useBackToClose(changesOpen, () => setChangesOpen(false))
   // 변경 화면이 닫힌 뒤에 되돌리지 못한 파일. 화면이 열려 있으면 거기서 알린다
   const [undoFailed, setUndoFailed] = useState<string | null>(null)
@@ -150,9 +162,10 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     await refreshDrafts()
   }
 
-  /** 여는 중이던 것을 그만두고 새 일을 시작한다 */
-  function cancelOpening() {
+  /** 파일을 여는 중이거나 저장이 끝나면 떠나려던 것을 그만두고, 새 일을 시작한다 */
+  function cancelPending() {
     setOpening(null)
+    setLeavingFor(null)
     setFailure(null)
     return startJob()
   }
@@ -185,7 +198,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     read: (workspace: SavedWorkspace, drafts: Draft[]) => Promise<Content | string | null>,
     retryPath?: string,
   ): Promise<OpenFile | string | null> {
-    const isStale = cancelOpening()
+    const isStale = cancelPending()
     setOpening({ path: retryPath })
     try {
       for (;;) {
@@ -245,30 +258,34 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   }
 
   function openList() {
-    cancelOpening()
+    cancelPending()
     setListOpen(true)
     // 방금 고친 파일이 목록을 연 뒤에 위로 올라가면 다른 줄을 누르게 되므로, 기다리지 않고 저장한다
     void flush()
   }
 
-  const closeList = useBackToClose(listOpen && file !== null, () => {
-    // 열린 파일이 없으면 목록 뒤에 보여줄 것이 없다
-    if (!file) return
-    cancelOpening()
+  /** 열려 있던 파일로 돌아간다 */
+  function closeList() {
+    cancelPending()
     setListOpen(false)
-  })
+  }
 
-  async function changeRepo() {
-    const isStale = cancelOpening()
+  /** 위의 화면으로 간다. 다른 브랜치를 열면 편집기가 사라지므로, 거기에만 있는 글이 없을 때만 떠난다 */
+  async function leave(to: Above) {
+    // 올리던 커밋은 여기서 정리해야 하고, 되돌리던 글은 다 지우기 전에 다시 열면 되살아난다
+    if (commit.locked || commit.busy === 'undo') return
+    const isStale = cancelPending()
+    setLeavingFor(to)
     const saved = await flush()
     if (isStale()) return
-    // 저장하지 못했거나 레포를 바꾸지 않고 돌아오면, 열려 있던 파일을 보여준다
+    setLeavingFor(null)
+    // 저장하지 못했거나 아무것도 고르지 않고 돌아오면, 열려 있던 파일을 보여준다
     setListOpen(file === null)
-    if (saved) onChangeRepo()
+    if (saved) onLeave(to)
   }
 
   async function openChanges() {
-    const isStale = cancelOpening()
+    const isStale = cancelPending()
     const saved = await flush()
     if (isStale()) return
     if (!saved) return setListOpen(false)
@@ -374,7 +391,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
         <div className="open-file" inert={listOpen || covered}>
           <header className="topbar">
             <button type="button" aria-label="파일 목록" onClick={openList}>
-              ☰
+              ←
             </button>
             {file && <h1>{fileName(file.path)}</h1>}
             {drafts.some((draft) => draft.path === file?.path) && <Unsynced />}
@@ -405,11 +422,11 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             changesButton={changesButton}
             onPick={(path) => void openFile(path)}
             onCreate={createFile}
-            onChangeRepo={() => void changeRepo()}
+            onUp={() => void leave('branches')}
             onClose={closeList}
           >
             {loading}
-            {/* 그동안 레포 바꾸기가 꺼져 있는 까닭이다 */}
+            {/* 그동안 ←가 꺼져 있는 까닭이다 */}
             {commit.busy === 'check' && <p role="status">{CHECKING}</p>}
             {failure ? (
               <Notice

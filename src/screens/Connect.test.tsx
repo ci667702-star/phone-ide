@@ -14,6 +14,7 @@ import {
   editorWith,
   expectSaved,
   gh,
+  goToRepos,
   listIsOpen,
   openApp,
   openFile,
@@ -183,7 +184,7 @@ describe('연결', () => {
     openApp()
     type(await openFile(A, 'class A {}\n'), '// 고침\n')
     await tap('파일 목록')
-    await tap('레포 바꾸기')
+    await goToRepos()
     await tap('로그아웃')
     await tokenField()
     expect(alerts()).toEqual([])
@@ -198,7 +199,7 @@ describe('연결', () => {
   test('토큰을 지우지 못하면 로그아웃한 척하지 않는다', async () => {
     await usedPhone()
     openApp()
-    await tap('레포 바꾸기')
+    await goToRepos()
     await screen.findByRole('button', { name: 'me/apco' })
     const broken = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
       throw new DOMException('실패', 'UnknownError')
@@ -211,48 +212,26 @@ describe('연결', () => {
     expect(await getToken()).toBeNull()
   })
 
-  test('로그아웃하는 사이에 누른 ✕는 하지 않는다', async () => {
+  test('로그아웃하는 사이에 누른 편집으로 돌아가기는 하지 않는다', async () => {
     await usedPhone()
     openApp()
     await openFile(A, 'class A {}\n')
     await tap('파일 목록')
-    await tap('레포 바꾸기')
+    await goToRepos()
     await screen.findByRole('button', { name: 'me/solo' })
     const letGo = await holdToken()
     await tap('로그아웃')
-    await tap('닫기')
+    await tap('편집으로 돌아가기')
     await settle()
     expect(screen.queryByRole('textbox', { name: '코드 편집기' })).toBeNull()
     letGo()
     await tokenField()
   })
 
-  test('로그아웃하는 사이의 뒤로 가기는 화면을 닫고, 로그아웃은 끝까지 한다. 다시 연결하면 레포를 고른다', async () => {
-    await comeFromAnotherPage()
-    await usedPhone()
-    openApp()
-    await openFile(A, 'class A {}\n')
-    await tap('파일 목록')
-    await tap('레포 바꾸기')
-    await screen.findByRole('button', { name: 'me/solo' })
-    const letGo = await holdToken()
-    await tap('로그아웃')
-    expect(await pressBack()).toBe(false)
-    expect(screen.queryByRole('heading', { name: '레포 고르기' })).toBeNull()
-    await editorWith('class A {}\n')
-
-    letGo()
-    await tokenField()
-    expect(await getToken()).toBeNull()
-    await connect()
-    await screen.findByRole('heading', { name: '레포 고르기' })
-    await screen.findByRole('button', { name: 'me/apco' })
-  })
-
   test.each(['지우기 전에', '지운 뒤에'])('로그아웃하는 사이에 누른 레포는 토큰을 %s 다 읽어도 열지 않는다', async (when) => {
     await usedPhone()
     openApp()
-    await tap('레포 바꾸기')
+    await goToRepos()
     await screen.findByRole('button', { name: 'me/solo' })
     const letGo = await holdToken()
     await tap('로그아웃')
@@ -294,7 +273,7 @@ describe('편집으로 돌아가기', () => {
         openApp()
         await openFile(A, 'class A {}\n')
         await tap('파일 목록')
-        await tap('레포 바꾸기')
+        await goToRepos()
         await tap('로그아웃')
       },
     ],
@@ -315,7 +294,7 @@ describe('편집으로 돌아가기', () => {
     const view = await openFile(A, 'class A {}\n')
     gh.failWith(new AuthError())
     await tap('파일 목록')
-    await tap('레포 바꾸기')
+    await tap('브랜치 목록')
     gh.failWith(null)
     const slow = deferred<Repo[]>()
     vi.spyOn(gh, 'listRepos').mockReturnValueOnce(slow.promise)

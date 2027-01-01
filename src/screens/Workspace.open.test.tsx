@@ -118,7 +118,7 @@ describe('파일 열기', () => {
     expect(listIsOpen()).toBe(false)
   })
 
-  test('목록을 닫으면 여는 중이던 파일은 열지 않는다', async () => {
+  test('편집으로 돌아가면 여는 중이던 파일은 열지 않는다', async () => {
     await usedPhone()
     openApp()
     const view = await openFile(A, 'class A {}\n')
@@ -126,7 +126,7 @@ describe('파일 열기', () => {
     vi.spyOn(gh, 'readFile').mockReturnValueOnce(slow.promise)
     await tap('파일 목록')
     await tap(/B\.java/)
-    await tap('닫기')
+    await tap('편집으로 돌아가기')
     expect(screen.queryByText('불러오는 중이에요')).toBeNull()
     slow.resolve({ kind: 'text', text: 'class B {}\n' })
     await settle()
@@ -134,7 +134,7 @@ describe('파일 열기', () => {
     expect(listIsOpen()).toBe(false)
   })
 
-  test('폰의 뒤로 가기로 목록을 닫아도 여는 중이던 파일은 열지 않는다', async () => {
+  test('위 화면으로 가도 여는 중이던 파일은 열지 않는다', async () => {
     await usedPhone()
     openApp()
     const view = await openFile(A, 'class A {}\n')
@@ -143,9 +143,11 @@ describe('파일 열기', () => {
     await tap('파일 목록')
     await tap(/B\.java/)
     await pressBack()
-    expect(listIsOpen()).toBe(false)
+    await screen.findByRole('button', { name: 'dev' })
     slow.resolve({ kind: 'text', text: 'class B {}\n' })
     await settle()
+    expect(screen.getByRole('button', { name: 'dev' })).toBeTruthy()
+    await tap('편집으로 돌아가기')
     expect(await editorWith('class A {}\n')).toBe(view)
   })
 

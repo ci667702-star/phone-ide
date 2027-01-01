@@ -22,7 +22,7 @@ export function Unsynced() {
 interface FileListProps {
   workspace: SavedWorkspace
   drafts: Draft[]
-  /** 열려 있는 파일. 없으면 목록을 닫을 수 없다 */
+  /** 열려 있는 파일. 없으면 돌아갈 편집기가 없다 */
   openPath: string | null
   /** 눌러서 여는 중인 파일 */
   openingPath?: string
@@ -36,7 +36,9 @@ interface FileListProps {
   onPick(path: string): void
   /** 만들 수 없으면 까닭을 돌려준다 */
   onCreate(path: string): Promise<string | null>
-  onChangeRepo(): void
+  /** 한 단계 위인 브랜치로 간다 */
+  onUp(): void
+  /** 열려 있는 파일로 돌아간다 */
   onClose(): void
 }
 
@@ -55,18 +57,18 @@ export function FileList(props: FileListProps) {
   return (
     <section className="file-list" aria-label="파일 목록" inert={props.covered}>
       <header>
-        {props.openPath !== null && (
-          <button type="button" aria-label="닫기" onClick={props.onClose}>
-            ✕
-          </button>
-        )}
+        <button type="button" aria-label="브랜치 목록" disabled={props.uploading} onClick={props.onUp}>
+          ←
+        </button>
         <div className="file-list-title">
           <h2>{repo}</h2>
           <p>{branch}</p>
         </div>
-        <button type="button" disabled={props.uploading} onClick={props.onChangeRepo}>
-          레포 바꾸기
-        </button>
+        {props.openPath !== null && (
+          <button type="button" onClick={props.onClose}>
+            편집으로 돌아가기
+          </button>
+        )}
       </header>
       {props.children}
       <input

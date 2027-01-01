@@ -302,7 +302,7 @@ describe('PR', () => {
     expect(button('커밋 결과')!.className).toBe('changes-button')
     await tap('파일 목록')
     expect(button('커밋 결과')!.className).toBe('changes-button')
-    await tap('닫기')
+    await tap('편집으로 돌아가기')
 
     // 고친 파일이 있으면 그 수가 먼저다
     const view = await editorWith(editedA.text)

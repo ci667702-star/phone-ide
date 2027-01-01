@@ -16,6 +16,7 @@ import {
   expectSaved,
   files,
   gh as sharedGh,
+  goToRepos,
   leavePage,
   listIsOpen,
   openApp as openSharedApp,
@@ -58,7 +59,7 @@ describe('레포 고르기', () => {
     })
     await tap('me/apco')
     await tap('dev')
-    await tap('다른 레포 고르기')
+    await tap('레포 목록')
     slow.resolve()
     await settle()
   }
@@ -102,7 +103,7 @@ describe('레포 고르기', () => {
     await screen.findByRole('button', { name: 'main' })
     expect(rows()).toEqual(['main', 'dev', 'phone/x'])
     expect(screen.queryByText('불러오는 중이에요')).toBeNull()
-    await tap('다른 레포 고르기')
+    await tap('레포 목록')
     expect(rows()).toEqual(['me/apco', 'me/solo', 'me/empty'])
   })
 
@@ -126,8 +127,7 @@ describe('레포 고르기', () => {
     await usedPhone()
     gh.moveBranch('me/apco', 'phone/x', null)
     openApp()
-    await tap('레포 바꾸기')
-    await tap('me/apco')
+    await tap('브랜치 목록')
     await screen.findByRole('button', { name: 'main' })
     expect(rows()).toEqual(['main', '●dev', '●phone/x'])
     expect(await unsynced()).toHaveLength(2)
@@ -146,12 +146,11 @@ describe('레포 고르기', () => {
     expect(rows()).toEqual(['main', '●old'])
   })
 
-  test('레포를 고르면, 깃허브에서 지워진 브랜치의 파일 목록을 폰에서도 지운다', async () => {
+  test('브랜치를 고르러 가면, 깃허브에서 지워진 브랜치의 파일 목록을 폰에서도 지운다', async () => {
     for (const branch of ['dev', 'phone/x', 'main']) await usedPhone({ branch })
     gh.moveBranch('me/apco', 'dev', null)
     openApp()
-    await tap('레포 바꾸기')
-    await tap('me/apco')
+    await tap('브랜치 목록')
     await waitFor(async () => expect(await getWorkspace('me/apco', 'dev')).toBeNull())
     expect(await getWorkspace('me/apco', 'phone/x')).not.toBeNull()
     expect(await getWorkspace('me/apco', 'main')).not.toBeNull()
@@ -161,11 +160,11 @@ describe('레포 고르기', () => {
     for (const branch of ['dev', 'main']) await usedPhone({ branch })
     gh.moveBranch('me/apco', 'dev', null)
     openApp()
-    await tap('레포 바꾸기')
+    await search()
     const broken = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
       throw new DOMException('실패', 'UnknownError')
     })
-    await tap('me/apco')
+    await tap('브랜치 목록')
     await screen.findByRole('button', { name: 'phone/x' })
     await waitFor(() => expect(broken).toHaveBeenCalled())
     await settle()
@@ -243,7 +242,7 @@ describe('레포 고르기', () => {
     const app = openApp()
     type(await openFile(A, 'class A {}\n'), '// 고침\n')
     await tap('파일 목록')
-    await tap('레포 바꾸기')
+    await goToRepos()
     await giveUpOnDev()
     app.unmount()
 
@@ -261,7 +260,7 @@ describe('레포 고르기', () => {
     await usedPhone()
     gh.moveBranch('me/apco', 'dev', { 'New.java': '' })
     openApp()
-    await tap('레포 바꾸기')
+    await goToRepos()
     await giveUpOnDev()
     expect(await getWorkspace('me/apco', 'dev')).toEqual(pinned)
   })
@@ -297,12 +296,42 @@ describe('레포 고르기', () => {
     openApp()
     await search()
     gh.failWith(new NetworkError())
-    await tap('레포 바꾸기')
+    await goToRepos()
     await screen.findByText('인터넷에 연결할 수 없어요')
     expect(screen.getByRole('button', { name: '로그아웃' })).toBeTruthy()
     gh.failWith(null)
     await tap('다시 시도')
     await screen.findByRole('button', { name: 'me/apco' })
+  })
+
+  test('파일 목록에서 올라와 브랜치를 기다리는 동안에는 빈 목록이 없다', async () => {
+    await usedPhone()
+    openApp()
+    await search()
+    const slow = deferred<string[]>()
+    vi.spyOn(gh, 'listBranches').mockReturnValue(slow.promise)
+    await tap('브랜치 목록')
+    await screen.findByText('불러오는 중이에요')
+    expect(screen.queryByRole('list')).toBeNull()
+    slow.resolve(['main', 'dev'])
+    await screen.findByRole('button', { name: 'dev' })
+    expect(screen.getByRole('list')).toBeTruthy()
+  })
+
+  test('파일 목록에서 올라와 브랜치를 받지 못해도, 다시 시도하거나 레포로 갈 수 있다', async () => {
+    await usedPhone()
+    openApp()
+    await search()
+    gh.failWith(new NetworkError())
+    await tap('브랜치 목록')
+    await screen.findByText('인터넷에 연결할 수 없어요')
+    expect(screen.getByRole('heading', { name: 'me/apco' })).toBeTruthy()
+    gh.failWith(null)
+    await tap('다시 시도')
+    await screen.findByRole('button', { name: 'dev' })
+    expect(alerts()).toEqual([])
+    await tap('레포 목록')
+    await screen.findByRole('button', { name: 'me/solo' })
   })
 
   test('토큰이 만료되면 새 토큰을 받고, 새 토큰의 레포에서 다시 고른다', async () => {
@@ -322,28 +351,23 @@ describe('레포 고르기', () => {
   })
 })
 
-describe('레포를 바꾸지 않고 돌아가기', () => {
+describe('아무것도 고르지 않고 편집으로 돌아가기', () => {
   /** A.java를 고치다 레포를 바꾸러 간다 */
   async function leaveEditing({ offline = false } = {}) {
     const view = await openFile(A, 'class A {}\n')
     type(view, '// 고침')
     if (offline) gh.failWith(new NetworkError())
     await tap('파일 목록')
-    await tap('레포 바꾸기')
-    await screen.findByRole('heading', { name: '레포 고르기' })
+    await goToRepos()
     return view
   }
 
-  test.each([
-    ['✕로', () => tap('닫기')],
-    ['폰의 뒤로 가기로', pressBack],
-  ])('%s 하던 편집으로 돌아간다. 인터넷이 없어도 된다', async (_, goBack) => {
+  test('편집기는 되돌리기 기록까지 그대로고, 이어서 쓴 글도 저장된다. 인터넷이 없어도 된다', async () => {
     await usedPhone()
-    await comeFromAnotherPage()
     openApp()
     const view = await leaveEditing({ offline: true })
     await screen.findByText('인터넷에 연결할 수 없어요')
-    await goBack()
+    await tap('편집으로 돌아가기')
     expect(await editorWith('class A {}\n// 고침')).toBe(view)
     expect(listIsOpen()).toBe(false)
     expect(alerts()).toEqual([])
@@ -352,16 +376,6 @@ describe('레포를 바꾸지 않고 돌아가기', () => {
     type(view, '// 다시 고침')
     leavePage()
     await expectSaved('class A {}\n// 다시 고침')
-    expect(await pressBack()).toBe(true)
-  })
-
-  test('열린 파일이 없었으면 파일 목록으로 돌아간다', async () => {
-    await usedPhone()
-    openApp()
-    await tap('레포 바꾸기')
-    await tap('닫기')
-    await screen.findByRole('button', { name: /A\.java/ })
-    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
   })
 
   test('브랜치를 여는 중에 돌아가면, 늦게 와도 하던 편집을 바꿔치지 않는다', async () => {
@@ -376,7 +390,7 @@ describe('레포를 바꾸지 않고 돌아가기', () => {
     })
     await tap('me/apco')
     await tap('dev')
-    await tap('닫기')
+    await tap('편집으로 돌아가기')
     type(view, ', 이어서')
     slow.resolve()
     await settle()
@@ -389,15 +403,17 @@ describe('레포를 바꾸지 않고 돌아가기', () => {
   test.each([
     ['다른 레포를', ['me/solo'], ['README.md']],
     ['쓰던 브랜치를 다시', ['me/apco', /main$/], ['●A.java…/example/apco', 'build.gradle', 'gradlew', 'B.java…/example/apco']],
-  ])('%s 고르면 새로 연다. 열려 있던 파일은 따라오지 않는다', async (_, choices, shown) => {
+  ])('%s 고르면 새로 연다. 열려 있던 파일은 따라오지 않고, 뒤로 가기는 온 길만 되짚는다', async (_, choices, shown) => {
     await usedPhone()
     await comeFromAnotherPage()
     openApp()
     await leaveEditing()
     for (const choice of choices) await tap(choice)
     await waitFor(() => expect(rows()).toEqual(shown))
-    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '편집으로 돌아가기' })).toBeNull()
     expect(document.querySelectorAll('.cm-editor')).toHaveLength(0)
+    for (const _ of choices) expect(await pressBack()).toBe(false)
+    await screen.findByRole('heading', { name: '레포 고르기' })
     expect(await pressBack()).toBe(true)
   })
 
@@ -412,7 +428,8 @@ describe('레포를 바꾸지 않고 돌아가기', () => {
     await tap('편집으로 돌아가기')
     expect(await editorWith('class A {}\n// 고침')).toBe(view)
     expect(screen.queryByRole('heading', { name: '레포 고르기' })).toBeNull()
-    expect(await pressBack()).toBe(true)
+    expect(await pressBack()).toBe(false)
+    expect(listIsOpen()).toBe(true)
   })
 
   test('새 토큰을 받고 레포를 다시 고르다가도 돌아갈 수 있다', async () => {
@@ -424,7 +441,7 @@ describe('레포를 바꾸지 않고 돌아가기', () => {
     gh.failWith(null)
     await connect('github_pat_new')
     await screen.findByRole('button', { name: 'me/apco' })
-    await tap('닫기')
+    await tap('편집으로 돌아가기')
     expect(await editorWith('class A {}\n// 고침')).toBe(view)
   })
 
@@ -435,17 +452,15 @@ describe('레포를 바꾸지 않고 돌아가기', () => {
       async () => {
         await connect()
         await tap('me/solo')
-        await tap('레포 바꾸기')
+        await goToRepos()
         await tap('로그아웃')
         await connect()
       },
     ],
-  ])('돌아갈 편집이 없으면 ✕도 없고, 뒤로 가기는 앱을 나간다: %s', async (_, arrive) => {
-    await comeFromAnotherPage()
+  ])('돌아갈 편집이 없으면 버튼도 없다: %s', async (_, arrive) => {
     openApp()
     await arrive()
     await screen.findByRole('button', { name: 'me/apco' })
-    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
-    expect(await pressBack()).toBe(true)
+    expect(screen.queryByRole('button', { name: '편집으로 돌아가기' })).toBeNull()
   })
 })

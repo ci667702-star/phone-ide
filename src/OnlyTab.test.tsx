@@ -44,6 +44,12 @@ vi.mock('virtual:pwa-register/react', () => ({
   },
 }))
 
+// 진짜 탭은 히스토리를 따로 갖는다. 여기서는 창 하나를 같이 써서, 한 탭이 거둔 항목에 다른 탭의 화면이 닫힌다
+vi.mock('./screens/useBackToClose', async (load) => ({
+  ...(await load<typeof import('./screens/useBackToClose')>()),
+  useBackToClose: (_open: boolean, onClose: () => void) => onClose,
+}))
+
 /** jsdom에는 navigator.locks가 없다. 잠금 하나를 온 차례대로 주고, 뺏긴 쪽에는 브라우저처럼 AbortError로 알린다 */
 function createLocks() {
   type Request = { start(): Promise<void>; reject(error: unknown): void }

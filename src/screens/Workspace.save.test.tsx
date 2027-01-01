@@ -17,6 +17,7 @@ import {
   NOT_SAVED,
   openApp,
   openFile,
+  pressBack,
   tap,
   type,
   usedPhone,
@@ -97,7 +98,8 @@ describe('저장 실패', () => {
 
   test.each([
     ['다른 파일', () => tap(/B\.java/)],
-    ['다른 레포', () => tap('레포 바꾸기')],
+    ['다른 브랜치', () => tap('브랜치 목록')],
+    ['폰의 뒤로 가기', pressBack],
     [
       '새 파일',
       async () => {
@@ -124,7 +126,7 @@ describe('저장 실패', () => {
     await waitFor(() => expect(alerts()).toEqual([]))
     await tap('파일 목록')
     await leave()
-    // 레포를 바꾸러 가면 편집기는 뒤에 숨어 있다
+    // 위 화면으로 가면 편집기는 뒤에 숨어 있다
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'A.java' })).toBeNull())
     await waitFor(async () =>
       expect(await listDrafts('me/apco', 'main')).toContainEqual(

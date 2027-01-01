@@ -13,6 +13,7 @@ import {
   changes,
   changesScreen,
   closeChanges,
+  comeFromAnotherPage,
   commitButton,
   committedTo,
   diffOf,
@@ -34,6 +35,7 @@ import {
   onGitHub,
   openApp,
   openChanges,
+  pressBack,
   readyToCommit,
   REJECTED,
   request,
@@ -91,7 +93,7 @@ describe('커밋', () => {
     await tap('파일 목록')
     expect(screen.getByText('phone/20261230-1405')).toBeTruthy()
     expect((await getLastWorkspace())?.branch).toBe('phone/20261230-1405')
-    await tap('닫기')
+    await tap('편집으로 돌아가기')
 
     // 이어서 고치면 같은 브랜치에 쌓인다
     type(view, '// 하나 더\n')
@@ -135,7 +137,7 @@ describe('커밋', () => {
     await fill(newBranch(), 'feat/a')
     const release = hold('POST git/refs')
     await user.click(commitButton())
-    const close = changes().getByRole('button', { name: '닫기' })
+    const close = changes().getByRole('button', { name: '뒤로' })
     act(() => close.focus())
     release()
     await committedTo('feat/a')
@@ -353,7 +355,7 @@ describe('커밋', () => {
     expect(alerts()).toEqual([])
   })
 
-  test('올리는 동안에는 칸과 버튼이 꺼지고, 목록에서 레포를 바꿀 수 없다', async () => {
+  test('올리는 동안에는 칸과 버튼이 꺼지고, 목록에서 위로 갈 수 없다', async () => {
     await readyToCommit()
     // 되돌릴지 묻는 중에 커밋을 눌러도 그 확인 버튼까지 꺼진다
     await user.click(change('A.java').getByRole('button', { name: '되돌리기' }))
@@ -371,9 +373,28 @@ describe('커밋', () => {
 
     await closeChanges()
     await tap('파일 목록')
-    expect(button('레포 바꾸기')!.disabled).toBe(true)
+    expect(button('브랜치 목록')!.disabled).toBe(true)
     release()
-    await waitFor(() => expect(button('레포 바꾸기')!.disabled).toBe(false))
+    await waitFor(() => expect(button('브랜치 목록')!.disabled).toBe(false))
+  })
+
+  test('올리는 동안에는 폰의 뒤로 가기로도 목록에서 위로 가지 않는다. 다 올리면 간다', async () => {
+    await comeFromAnotherPage()
+    await readyToCommit()
+    const release = hold('POST git/refs')
+    await user.click(commitButton())
+    await screen.findByText('올리는 중이에요')
+    expect(await pressBack()).toBe(false)
+    expect(await pressBack()).toBe(false)
+    expect(listIsOpen()).toBe(true)
+    expect(await pressBack()).toBe(false)
+    expect(button('브랜치 목록')!.disabled).toBe(true)
+
+    release()
+    await findButton('커밋 결과')
+    expect(await pressBack()).toBe(false)
+    await screen.findByText('브랜치를 골라 주세요')
+    expect(sent('POST git/commits')).toHaveLength(1)
   })
 
   test('올리는 동안 닫아도 커밋은 계속되고, 다시 열면 이어서 보인다', async () => {
@@ -568,7 +589,9 @@ describe('커밋', () => {
         ['me/apco', 'apco에 쓰다 만'],
       ]) {
         await tap('파일 목록')
-        await tap('레포 바꾸기')
+        await tap('브랜치 목록')
+        // me/solo는 브랜치가 하나라 저절로 레포까지 올라간다
+        if (repo === 'me/solo') await tap('레포 목록')
         await tap(repo)
         if (repo === 'me/apco') await tap(/main$/)
         await tap(/A\.java/)
@@ -619,16 +642,14 @@ describe('커밋', () => {
     await openApp({ branch: 'phone/x', open: A })
     type(await editorWith('class A {}\n'), '// 쓰다 만 글\n')
     await tap('파일 목록')
-    await tap('레포 바꾸기')
-    await tap('me/apco')
+    await tap('브랜치 목록')
     await tap('main')
-    await findButton('레포 바꾸기')
+    await findButton('브랜치 목록')
     expect(button(/^변경/)).toBeNull()
 
     // 그사이 PR이 합쳐지고 브랜치가 지워졌다
     gh.moveBranch('me/apco', 'phone/x', null)
-    await tap('레포 바꾸기')
-    await tap('me/apco')
+    await tap('브랜치 목록')
     const loadTree = vi.spyOn(gh, 'loadTree')
     await tap(/phone\/x$/)
     await openChanges('변경 1')

@@ -109,8 +109,8 @@ describe('다시 열기', () => {
     openApp()
     await search()
     expect(alerts()).toEqual([])
-    // 열린 파일이 없으니 닫을 수도 없다
-    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
+    // 열린 파일이 없으니 돌아갈 편집기도 없다
+    expect(screen.queryByRole('button', { name: '편집으로 돌아가기' })).toBeNull()
   })
 
   test.each(['{', 'null', '[]', '3', '["me/apco"]', '["me/apco", 3]', JSON.stringify(['me/solo', A])])(
@@ -307,7 +307,8 @@ describe('편집 중 토큰 만료', () => {
     await openFileExpectingExpiry(B)
     await goBack()
     expect(await editorWith('class A {}\n// 저장 전 글자')).toBe(view)
-    expect(await pressBack()).toBe(true)
+    expect(await pressBack()).toBe(false)
+    expect(listIsOpen()).toBe(true)
   })
 
   test('열린 파일이 없었으면 편집으로 돌아가기는 파일 목록으로 간다', async () => {
