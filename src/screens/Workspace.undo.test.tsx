@@ -17,7 +17,7 @@ import {
   type,
 } from './test-changes'
 
-const FAILED = 'A.java를 되돌리지 못했어요. 고친 내용은 그대로 있어요. 변경 화면에서 다시 되돌려 주세요'
+const FAILED = 'A.java 파일을 되돌리지 못했어요. 고친 내용은 그대로 있어요. 변경 화면에서 다시 되돌려 주세요'
 
 function breakDelete() {
   return vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
@@ -60,6 +60,23 @@ test('그 파일을 손으로 원래대로 고치면 알림이 사라진다', as
   leavePage()
 
   await waitFor(() => expect(alerts()).toEqual([]))
+})
+
+test('손으로 되돌려 사라진 알림은 그 파일을 다시 고쳐도 돌아오지 않는다', async () => {
+  await openedWithChanges()
+  let broken!: ReturnType<typeof breakDelete>
+  await discardAndClose(() => (broken = breakDelete()))
+  broken.mockRestore()
+  const view = await editorWith(editedA.text)
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'class A {}\n' } })
+  leavePage()
+  await waitFor(() => expect(alerts()).toEqual([]))
+
+  type(view, '// 새 일')
+  leavePage()
+  await waitFor(async () => expect(await listDrafts('me/apco', 'main')).toHaveLength(1))
+  await settle()
+  expect(alerts()).toEqual([])
 })
 
 test('화면을 닫은 뒤에 초안을 읽지 못해도 알린다', async () => {

@@ -74,11 +74,6 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   const closeChanges = useBackToClose(changesOpen, () => setChangesOpen(false))
   // 변경 화면이 닫힌 뒤에 되돌리지 못한 파일. 화면이 열려 있으면 거기서 알린다
   const [undoFailed, setUndoFailed] = useState<string | null>(null)
-  // 되돌리기가 끝났을 때의 것을 봐야 한다
-  const changesShown = useRef(changesOpen)
-  useLayoutEffect(() => {
-    changesShown.current = changesOpen
-  }, [changesOpen])
   const commit = useCommit({ gh, session, flush, onCommitted: closeOutdated, onAuthError })
 
   useAfterBreak(() => void refreshAfterBreak().catch(() => {}))
@@ -107,6 +102,8 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       const drafts = await session.drafts()
       setDrafts(drafts)
       setDraftsError(null)
+      // 손으로 되돌린 파일은 알릴 것이 없다. 남겨 두면 다시 고칠 때 알림이 돌아온다
+      setUndoFailed((path) => (drafts.some((draft) => draft.path === path) ? path : null))
       return drafts
     } catch (e) {
       setDraftsError(e)
@@ -318,7 +315,8 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       await commit.undo(() => undo(path))
     } catch (e) {
       // 변경 화면이 닫혔으면 알릴 곳이 여기뿐이다. 되돌리는 동안에는 다시 열 수 없다
-      if (!changesShown.current) setUndoFailed(path)
+      // 되돌리기가 끝났을 때의 것을 봐야 한다
+      if (!latest.current?.changesOpen) setUndoFailed(path)
       throw e
     }
   }
@@ -367,9 +365,9 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
       {/* 목록이나 연결 화면에 가려지면 안 되므로 바깥에 둔다 */}
       {saveFailed && <Notice text="폰에 저장하지 못했어요. 이 화면을 닫지 마세요" onRetry={() => void flush()} />}
       {/* 여기서 다시 버리면 그 뒤에 친 글까지 묻지 않고 사라지므로, 확인을 거치는 변경 화면으로 보낸다 */}
-      {!hidden && drafts.some((draft) => draft.path === undoFailed) && (
+      {!hidden && undoFailed !== null && (
         <Notice
-          text={`${fileName(undoFailed!)}를 되돌리지 못했어요. 고친 내용은 그대로 있어요. 변경 화면에서 다시 되돌려 주세요`}
+          text={`${fileName(undoFailed)} 파일을 되돌리지 못했어요. 고친 내용은 그대로 있어요. 변경 화면에서 다시 되돌려 주세요`}
         />
       )}
       <main className="workspace" hidden={hidden}>
