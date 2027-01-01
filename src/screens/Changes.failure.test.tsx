@@ -1,13 +1,15 @@
 // 커밋을 거절당했거나, 올라갔는지 모르는 채로 끝났을 때
+import type { EditorView } from '@codemirror/view'
 import { screen, waitFor } from '@testing-library/react'
 import { ApiError, AuthError, NetworkError } from '../github/client'
-import { listDrafts, putDraft } from '../store/db'
+import { getLastWorkspace, getSent, getWorkspace, listDrafts, putDraft } from '../store/db'
 import {
   A,
   alerts,
   B,
   BAD_NAME,
   BAD_TOKEN,
+  breakStorage,
   button,
   change,
   changedNames,
@@ -16,6 +18,7 @@ import {
   commitButton,
   committedTo,
   CONFLICT,
+  discard,
   editedA,
   editedB,
   editorWith,
@@ -23,18 +26,21 @@ import {
   fill,
   findButton,
   gh,
+  hold,
   intercept,
   leavePage,
-  MAYBE_LANDED,
+  listIsOpen,
   message,
   NAME_REFUSED,
   NAME_TAKEN,
   newBranch,
+  NOT_SAVED,
   onGitHub,
   openChanges,
   readyToCommit,
   REJECTED,
   request,
+  restartApp,
   sent,
   settle,
   stopIntercepting,
@@ -44,9 +50,13 @@ import {
   toNew,
   type,
   UNCONFIRMED,
+  usedPhone,
   user,
+  whileReading,
 } from './test-changes'
 import { isBranchName } from './useCommit'
+
+const UNSETTLED = '커밋은 올라갔는데 폰에 저장하지 못했어요. 이 화면을 닫지 마세요'
 
 describe('커밋', () => {
   describe('거절당하면', () => {
@@ -144,13 +154,6 @@ describe('커밋', () => {
   })
 
   describe('끝까지 가지 못하면', () => {
-    /** 깃허브에는 전해졌는데 응답을 받지 못한다 */
-    const loseAnswer = (step: string, error: Error) =>
-      intercept(step, async (send) => {
-        await send()
-        throw error
-      })
-
     test('인터넷이 끊기면 알리고, 다시 시도하면 커밋한다', async () => {
       await readyToCommit()
       await fill(newBranch(), 'feat/a')
@@ -172,7 +175,7 @@ describe('커밋', () => {
     test('추천한 이름으로 보내다 끊겼으면 시간이 지나도 그 이름으로 다시 보낸다', async () => {
       vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 30, 14, 5) })
       await readyToCommit()
-      loseAnswer('POST git/refs', new NetworkError())
+      intercept('POST git/refs', () => Promise.reject(new NetworkError()))
       await user.click(commitButton())
       await screen.findByText(UNCONFIRMED)
       await closeChanges()
@@ -181,60 +184,7 @@ describe('커밋', () => {
       await openChanges()
       expect(newBranch().value).toBe('phone/20261230-1405')
       await tap('다시 시도')
-      await screen.findByText(MAYBE_LANDED)
-      expect((await gh.listBranches('me/apco')).filter((name) => name.startsWith('phone/2026'))).toHaveLength(1)
-    })
-
-    test.each([
-      ['인터넷이 끊겼으면', new NetworkError(), UNCONFIRMED],
-      ['깃허브가 탈이 났으면', new ApiError(502, 'Bad Gateway'), '깃허브 요청에 실패했어요 (502)'],
-      ['받은 답을 읽지 못했으면', new ApiError(201, '깃허브 요청 실패 (201)'), '깃허브 요청에 실패했어요 (201)'],
-    ])('올라간 뒤에 %s 다시 시도해도 두 번 올리지 않고, 이미 올라갔을 수 있다고 알린다', async (_, error, first) => {
-      const view = await readyToCommit()
-      await fill(newBranch(), 'feat/a')
-      loseAnswer('POST git/refs', error)
-      await user.click(commitButton())
-      await screen.findByText(first)
-
-      stopIntercepting()
-      const { headSha } = await gh.loadTree('me/apco', 'feat/a')
-      await tap('다시 시도')
-      await screen.findByText(MAYBE_LANDED)
-      expect(button('다시 시도')).toBeNull()
-      expect((await gh.loadTree('me/apco', 'feat/a')).headSha).toBe(headSha)
-      expect(await gh.listBranches('me/apco')).toEqual(['main', 'phone/x', 'dev', 'feat/a'])
-
-      // 처음부터 있던 다른 이름은 그냥 이미 있는 브랜치다
-      await fill(newBranch(), 'dev')
-      await user.click(commitButton())
-      await screen.findByText(NAME_TAKEN)
-      await fill(newBranch(), 'feat/b')
-      await user.click(commitButton())
-      await committedTo('feat/b')
-
-      // 그다음 커밋에는 상관없는 일이다
-      await closeChanges()
-      type(view, '// 하나 더')
-      leavePage()
-      await openChanges('변경 1')
-      await fill(message(), '하나 더')
-      await fill(newBranch(), 'feat/a')
-      await user.click(commitButton())
-      await screen.findByText(NAME_TAKEN)
-    })
-
-    test('지금 브랜치에 올라간 뒤에 끊겨도 같다', async () => {
-      await readyToCommit()
-      await user.click(toCurrent())
-      loseAnswer('PATCH git/refs/heads/main', new NetworkError())
-      await user.click(commitButton())
-      await screen.findByText(UNCONFIRMED)
-      stopIntercepting()
-      const { headSha } = await gh.loadTree('me/apco', 'main')
-      await tap('다시 시도')
-      await screen.findByText(MAYBE_LANDED)
-      expect((await gh.loadTree('me/apco', 'main')).headSha).toBe(headSha)
-      expect(toNew().checked).toBe(true)
+      await committedTo('phone/20261230-1405')
     })
 
     test('깃허브가 거절하면 상태 번호와 함께 알리고 다시 시도한다', async () => {
@@ -272,7 +222,7 @@ describe('커밋', () => {
         return put.apply(this, args)
       })
       await user.click(commitButton())
-      await screen.findByText('커밋은 올라갔는데 폰에 저장하지 못했어요. 이 화면을 닫지 마세요')
+      await screen.findByText(UNSETTLED)
       // 무엇을 고쳐도 이미 올라간 커밋은 바뀌지 않는다
       expect(message().disabled).toBe(true)
       expect(commitButton().disabled).toBe(true)
@@ -327,6 +277,624 @@ describe('커밋', () => {
       expect(sent('POST git/refs')).toHaveLength(1)
       expect(await editorWith(editedA.text)).toBe(view)
     })
+  })
+})
+
+describe('답을 받지 못한 커밋', () => {
+  const CHECKING = '지난 커밋이 올라갔는지 확인하는 중이에요'
+  /** 새 브랜치를 만들거나 지금 브랜치를 옮기는 마지막 요청 */
+  const lastStep = (branch: string) => (branch === 'main' ? 'PATCH git/refs/heads/main' : 'POST git/refs')
+
+  /** 이 브랜치로 보내고 커밋하기를 누를 준비를 한다. main은 지금 브랜치다 */
+  async function readyFor(branch: string, drafts = [editedA]) {
+    const view = await readyToCommit({ drafts })
+    if (branch === 'main') await user.click(toCurrent())
+    else await fill(newBranch(), branch)
+    return view
+  }
+
+  /** 보낸 커밋이 이 브랜치에 올라갔지만, 답을 받지 못했다 */
+  async function loseAnswer(branch = 'feat/a', drafts = [editedA]) {
+    const view = await readyFor(branch, drafts)
+    gh.loseNextAnswer(new NetworkError())
+    await user.click(commitButton())
+    await screen.findByText(UNCONFIRMED)
+    return view
+  }
+
+  /** 답을 받지 못했고, 아직 올라가지도 않았다. 돌려받은 함수를 부르면 뒤늦게 올라간다 */
+  async function loseRequest(branch = 'feat/a') {
+    await readyFor(branch)
+    let arrive!: () => Promise<unknown>
+    intercept(lastStep(branch), (send) => {
+      arrive = send
+      return Promise.reject(new NetworkError())
+    })
+    await user.click(commitButton())
+    await screen.findByText(UNCONFIRMED)
+    stopIntercepting()
+    return arrive
+  }
+
+  /** 폰에 적힌, main에서 보내고 답을 받지 못한 커밋 */
+  const recorded = async () => getSent((await getWorkspace('me/apco', 'main'))!)
+  const drafts = async (branch: string) =>
+    (await listDrafts('me/apco', branch)).map(({ baseText, text }) => [baseText, text])
+
+  /** 처음 보낸 커밋이 브랜치의 지금 커밋이고, 다른 브랜치는 생기지 않았다 */
+  async function expectOneCommit(branch: string) {
+    const [, , body] = sent(lastStep(branch))[0]
+    expect((await gh.loadTree('me/apco', branch)).headSha).toBe((body as { sha: string }).sha)
+    expect(await gh.listBranches('me/apco')).toEqual(
+      ['main', 'phone/x', 'dev', 'feat/a'].filter((name) => name !== 'feat/a' || branch === 'feat/a'),
+    )
+  }
+
+  test.each([
+    ['인터넷이 끊겼으면', new NetworkError(), UNCONFIRMED],
+    ['깃허브가 탈이 났으면', new ApiError(502, 'Bad Gateway'), '깃허브 요청에 실패했어요 (502)'],
+    ['받은 답을 읽지 못했으면', new ApiError(201, '깃허브 요청 실패 (201)'), '깃허브 요청에 실패했어요 (201)'],
+  ])('올라간 뒤에 %s 다시 시도할 때 또 올리지 않고 정리만 한다', async (_, error, first) => {
+    await readyFor('feat/a')
+    gh.loseNextAnswer(error)
+    await user.click(commitButton())
+    await screen.findByText(first)
+    await tap('다시 시도')
+    await committedTo('feat/a')
+    expect(alerts()).toEqual([])
+    expect(button('PR 만들기')).not.toBeNull()
+    expect(sent('POST git/commits')).toHaveLength(1)
+    await expectOneCommit('feat/a')
+    expect((await getLastWorkspace())?.branch).toBe('feat/a')
+    expect(await drafts('main')).toEqual([])
+  })
+
+  test('지금 브랜치에 올라간 뒤에 끊겨도 같다', async () => {
+    await loseAnswer('main')
+    await tap('다시 시도')
+    await committedTo('main')
+    expect(sent('POST git/commits')).toHaveLength(1)
+    await expectOneCommit('main')
+    expect(await drafts('main')).toEqual([])
+  })
+
+  test.each(['feat/a', 'main'])('앱을 껐다 켜면, 누르지 않아도 %s에 올라간 커밋을 정리하고 결과를 보여준다', async (branch) => {
+    await loseAnswer(branch)
+    restartApp()
+    await openChanges('커밋 결과')
+    await committedTo(branch)
+    expect(screen.getByText('고친 파일이 없어요')).toBeTruthy()
+    expect(button('PR 만들기') !== null).toBe(branch !== 'main')
+    expect(sent('POST git/commits')).toHaveLength(1)
+    await expectOneCommit(branch)
+    expect(await getLastWorkspace()).toMatchObject({ branch, tree: await gh.loadTree('me/apco', branch) })
+    expect(await recorded()).toEqual([])
+  })
+
+  test('남이 그 위에 더 올렸어도 올라간 것이다', async () => {
+    await loseAnswer()
+    gh.moveBranch('me/apco', 'feat/a', { ...files, [B]: '남이 고침' })
+    await tap('다시 시도')
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(1)
+    expect(await onGitHub('feat/a', B)).toEqual(text('남이 고침'))
+  })
+
+  test('남이 다른 커밋을 올렸을 뿐이면 올라간 것이 아니다. 남의 변경은 덮지 않는다', async () => {
+    await loseRequest('main')
+    gh.moveBranch('me/apco', 'main', { ...files, [B]: '남이 고침' })
+    await tap('다시 시도')
+    await screen.findByText(CONFLICT)
+    expect(sent('POST git/commits')).toHaveLength(2)
+    expect(await onGitHub('main', B)).toEqual(text('남이 고침'))
+    expect(await drafts('main')).toEqual([['class A {}\n', editedA.text]])
+  })
+
+  test('올라가지 않았으면 앱을 껐다 켜도 아무 말을 하지 않고, 커밋하기를 누르면 같은 이름으로 새로 올린다', async () => {
+    await loseRequest()
+    restartApp()
+    await editorWith(editedA.text)
+    await settle()
+    expect(button('커밋 결과')).toBeNull()
+    await openChanges('변경 1')
+    expect(alerts()).toEqual([])
+    // 앞선 요청이 이제야 올라갈 수도 있다. 이름이 바뀌면 같은 변경이 두 브랜치에 올라간다
+    expect(newBranch().value).toBe('feat/a')
+    expect(toNew().checked).toBe(true)
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(2)
+    expect(await onGitHub('feat/a', A)).toEqual(text(editedA.text))
+    expect(await recorded()).toEqual([])
+  })
+
+  test.each([
+    ['다시 시도하면', 'feat/a', () => tap('다시 시도')],
+    ['다시 시도하면', 'main', () => tap('다시 시도')],
+    [
+      '앱을 껐다 켜고 커밋하면',
+      'feat/a',
+      async () => {
+        restartApp()
+        await openChanges('변경 1')
+        await waitFor(() => expect(commitButton().disabled).toBe(false))
+        await user.click(commitButton())
+      },
+    ],
+  ])('%s, 새로 보내는 사이에 앞선 커밋이 %s에 올라가도 하나만 남긴다', async (_, branch, commitAgain) => {
+    const arrive = await loseRequest(branch)
+    intercept(lastStep(branch), async (send) => {
+      await arrive()
+      return send()
+    })
+    await commitAgain()
+    await committedTo(branch)
+    expect(alerts()).toEqual([])
+    expect(sent('POST git/commits')).toHaveLength(2)
+    await expectOneCommit(branch)
+    expect(await drafts('main')).toEqual([])
+  })
+
+  test.each(['feat/a', 'main'])('답이 끊겨 브라우저가 스스로 다시 보냈으면, %s에 먼저 올라간 것이 내 커밋이다', async (branch) => {
+    await readyFor(branch)
+    intercept(lastStep(branch), async (send) => {
+      await send()
+      return send()
+    })
+    await user.click(commitButton())
+    await committedTo(branch)
+    expect(alerts()).toEqual([])
+    expect(sent('POST git/commits')).toHaveLength(1)
+    await expectOneCommit(branch)
+    expect(await drafts('main')).toEqual([])
+    expect(await recorded()).toEqual([])
+  })
+
+  test('그렇게 다시 보내는 사이에 원래대로 고친 글도 변경으로 남고, 파일도 닫히지 않는다', async () => {
+    const view = await readyFor('feat/a')
+    let answer!: () => void
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    intercept('POST git/refs', async (send) => {
+      await send()
+      await answered
+      return send()
+    })
+    await user.click(commitButton())
+    await waitFor(() => expect(sent('POST git/refs')).toHaveLength(1))
+    await closeChanges()
+    rewrite(view, 'class A {}\n')
+    await waitFor(async () => expect(await drafts('main')).toEqual([]))
+    answer()
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(changedNames()).toEqual(['A.java'])
+    expect(await drafts('feat/a')).toEqual([[editedA.text, 'class A {}\n']])
+    await closeChanges()
+    expect(await editorWith('class A {}\n')).toBe(view)
+    expect(listIsOpen()).toBe(false)
+  })
+
+  test('이미 있는 브랜치라는데 내 커밋인지 확인하지 못했으면, 기록을 남기고 다음에 확인한다', async () => {
+    await readyFor('feat/a')
+    intercept('POST git/refs', async (send) => {
+      await send()
+      gh.failWith(new NetworkError())
+      throw new ApiError(422, 'Reference already exists')
+    })
+    await user.click(commitButton())
+    await screen.findByText(UNCONFIRMED)
+    expect(await recorded()).toHaveLength(1)
+    gh.failWith(null)
+    await tap('다시 시도')
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(1)
+    await expectOneCommit('feat/a')
+  })
+
+  test.each([
+    ['다시 시도하면', () => tap('다시 시도')],
+    ['앱을 껐다 켜면', () => restartAndLook()],
+  ])('새로 보낸 것도 답을 받지 못했으면, %s 둘 다 찾아본다', async (_, find) => {
+    const arrive = await loseRequest()
+    intercept('POST git/refs', () => Promise.reject(new NetworkError()))
+    await tap('다시 시도')
+    await waitFor(() => expect(sent('POST git/refs')).toHaveLength(2))
+    await screen.findByText(UNCONFIRMED)
+    await arrive()
+    await find()
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(2)
+    await expectOneCommit('feat/a')
+    expect(await recorded()).toEqual([])
+  })
+
+  test('이름을 바꿔 새로 보낸 것도 답을 받지 못했으면, 앱을 껐다 켜도 나중 이름이 남아 있다', async () => {
+    await loseRequest()
+    await fill(newBranch(), 'feat/b')
+    intercept('POST git/refs', () => Promise.reject(new NetworkError()))
+    await user.click(commitButton())
+    await waitFor(() => expect(sent('POST git/refs')).toHaveLength(2))
+    await screen.findByText(UNCONFIRMED)
+    restartApp()
+    await openChanges('변경 1')
+    expect(newBranch().value).toBe('feat/b')
+  })
+
+  test.each<[string, (arrive: () => Promise<unknown>) => Promise<unknown>]>([
+    [
+      '새로 보낸 것을 거절당했으면',
+      async (arrive) => {
+        intercept('POST git/refs', async (send) => {
+          await arrive()
+          return send()
+        })
+        await tap('다시 시도')
+      },
+    ],
+    [
+      '새로 보낸 것도 답을 받지 못했으면',
+      async (arrive) => {
+        intercept('POST git/refs', () => Promise.reject(new NetworkError()))
+        await tap('다시 시도')
+        await waitFor(() => expect(sent('POST git/refs')).toHaveLength(2))
+        await screen.findByText(UNCONFIRMED)
+        await arrive()
+        await tap('다시 시도')
+      },
+    ],
+  ])('올라간 것이 앞선 커밋이면, 정리하지 못한 채 꺼져도 다음에 그것을 찾는다: %s', async (_, commitAgain) => {
+    const arrive = await loseRequest()
+    const broken = breakStorage('workspaces')
+    await commitAgain(arrive)
+    await screen.findByText(UNSETTLED)
+    broken.mockRestore()
+    restartApp()
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(2)
+    await expectOneCommit('feat/a')
+  })
+
+  test('새로 보낸 것을 거절당하면, 앞선 커밋을 잊지 않고 다음에 또 찾아본다', async () => {
+    const arrive = await loseRequest()
+    intercept('POST git/refs', () => Promise.reject(new ApiError(403, '비밀')))
+    await tap('다시 시도')
+    await screen.findByText(/403/)
+    await arrive()
+    restartApp()
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    await expectOneCommit('feat/a')
+  })
+
+  const commitAgain = () => user.click(commitButton())
+  async function restartAndLook() {
+    restartApp()
+    await openChanges('커밋 결과')
+  }
+
+  test.each([
+    ['다시 커밋하면', commitAgain],
+    ['앱을 껐다 켜면', restartAndLook],
+  ])('%s, 그 뒤에 더 고친 글은 새 브랜치의 변경으로 남고, 손으로 되돌린 파일은 변경으로 돌아오지 않는다', async (_, find) => {
+    const view = await loseAnswer('feat/a', [{ ...editedA, id: 1 }, editedB])
+    await discard('B.java')
+    await waitFor(() => expect(changedNames()).toEqual(['A.java']))
+    type(view, '// 더 고침')
+    leavePage()
+    await waitFor(async () => expect(await drafts('main')).toEqual([['class A {}\n', `${editedA.text}// 더 고침`]]))
+    await waitFor(() => expect(commitButton().disabled).toBe(false))
+    await find()
+    await committedTo('feat/a')
+    expect(changedNames()).toEqual(['A.java'])
+    expect(await drafts('feat/a')).toEqual([[editedA.text, `${editedA.text}// 더 고침`]])
+    expect(await drafts('main')).toEqual([])
+    await closeChanges()
+    await editorWith(`${editedA.text}// 더 고침`)
+    expect(listIsOpen()).toBe(false)
+  })
+
+  /** 편집기의 글을 모두 바꾸고 저장한다 */
+  function rewrite(view: EditorView, text: string) {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
+    leavePage()
+  }
+
+  test.each<[branch: string, how: string, undo: (view: EditorView) => unknown, find: () => Promise<void>, next: string]>([
+    ['feat/a', '되돌리기를 누르고', () => discard('A.java'), commitAgain, 'main 브랜치에 커밋했어요'],
+    ['feat/a', '원래 글을 쳐 넣고', (view) => rewrite(view, 'class A {}\n'), restartAndLook, 'main 브랜치에 커밋했어요'],
+    ['main', '되돌리기를 누르고', () => discard('A.java'), restartAndLook, CONFLICT],
+    ['main', '원래 글을 쳐 넣고', (view) => rewrite(view, 'class A {}\n'), commitAgain, CONFLICT],
+  ])('%s에 올라간 파일에 %s 새로 쓴 글은 다음 커밋에서 올라간 변경을 되돌리지 않는다', async (branch, _, undo, find, next) => {
+    await undo(await loseAnswer(branch))
+    await screen.findByText('고친 파일이 없어요')
+    await closeChanges()
+    type(await editorWith('class A {}\n'), '// 새 일\n')
+    leavePage()
+    await openChanges('변경 1')
+    await fill(message(), '새 일')
+    await find()
+    await committedTo(branch)
+    expect(changedNames()).toEqual(['A.java'])
+    expect(await drafts('main')).toEqual([['class A {}\n', 'class A {}\n// 새 일\n']])
+    expect(await drafts('feat/a')).toEqual([])
+    expect((await getLastWorkspace())?.branch).toBe('main')
+
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await screen.findByText(next)
+    expect(await onGitHub(branch, A)).toEqual(text(editedA.text))
+  })
+
+  /** 답을 받지 못한 커밋의 A.java를 손으로 되돌리고 앱을 다시 켠다. 돌려받은 release를 부르면 확인이 끝난다 */
+  async function checkAfterUndo() {
+    await loseAnswer()
+    await discard('A.java')
+    await screen.findByText('고친 파일이 없어요')
+    const release = hold('GET git/ref/heads/feat/a')
+    restartApp()
+    const view = await editorWith('class A {}\n')
+    return { view, release }
+  }
+
+  test('손으로 되돌린 파일이 열려 있으면, 옛 내용을 보여주지 않게 닫고 목록을 연다', async () => {
+    const { release } = await checkAfterUndo()
+    release()
+    await findButton('커밋 결과')
+    expect(listIsOpen()).toBe(true)
+    expect(document.querySelector('.cm-editor')).toBeNull()
+    expect(await drafts('feat/a')).toEqual([])
+    await tap(/A\.java/)
+    await editorWith(editedA.text)
+  })
+
+  test('확인하는 동안 거기에 새로 친 글이 있으면 닫지 않고, 지금 브랜치에 남는다', async () => {
+    const { view, release } = await checkAfterUndo()
+    type(view, '// 새로 친 글')
+    release()
+    await findButton('커밋 결과')
+    expect(await editorWith('class A {}\n// 새로 친 글')).toBe(view)
+    expect(listIsOpen()).toBe(false)
+    expect(await drafts('main')).toEqual([['class A {}\n', 'class A {}\n// 새로 친 글']])
+    expect(await drafts('feat/a')).toEqual([])
+    expect((await getLastWorkspace())?.branch).toBe('main')
+  })
+
+  test('정리하는 바로 그때 친 글은 저장하고 닫는다', async () => {
+    const { view, release } = await checkAfterUndo()
+    whileReading(() => type(view, '// 그 틈에 친 글'))
+    release()
+    await findButton('커밋 결과')
+    expect(listIsOpen()).toBe(true)
+    expect(document.querySelector('.cm-editor')).toBeNull()
+    expect(await drafts('feat/a')).toEqual([[editedA.text, 'class A {}\n// 그 틈에 친 글']])
+  })
+
+  test('그때 친 글을 저장하지 못했으면 편집기에만 있으므로 닫지 않는다', async () => {
+    const { view, release } = await checkAfterUndo()
+    let broken!: ReturnType<typeof breakStorage>
+    whileReading(() => {
+      type(view, '// 그 틈에 친 글')
+      broken = breakStorage('drafts')
+    })
+    release()
+    await screen.findByText(NOT_SAVED)
+    expect(await editorWith('class A {}\n// 그 틈에 친 글')).toBe(view)
+    broken.mockRestore()
+    await tap('다시 시도')
+    await waitFor(async () => expect(await drafts('feat/a')).toEqual([[editedA.text, 'class A {}\n// 그 틈에 친 글']]))
+  })
+
+  test.each([
+    ['그대로면 지운다', '고침', ''],
+    ['다르게 적었으면 남긴다', '다음에 쓸 말', '다음에 쓸 말'],
+  ])('적던 메시지가 보낸 것과 %s', async (_, typed, left) => {
+    const view = await loseAnswer()
+    await fill(message(), typed)
+    await tap('다시 시도')
+    await committedTo('feat/a')
+    type(view, '// 하나 더')
+    leavePage()
+    await findButton('커밋하기')
+    expect(message().value).toBe(left)
+    restartApp()
+    await openChanges('변경 1')
+    expect(message().value).toBe(left)
+  })
+
+  test('올라갔는지 확인하지 못하면 아무것도 보내지 않는다', async () => {
+    await loseAnswer()
+    const posts = () => request.mock.calls.filter(([method]) => method !== 'GET')
+    const before = posts().length
+    gh.failWith(new NetworkError())
+    await tap('다시 시도')
+    await waitFor(() => expect(sent('GET git/ref/heads/feat/a')).toHaveLength(1))
+    await screen.findByText(UNCONFIRMED)
+    expect(posts()).toHaveLength(before)
+
+    gh.failWith(new AuthError())
+    await tap('다시 시도')
+    await screen.findByText(BAD_TOKEN)
+    gh.failWith(null)
+    await user.click(await screen.findByLabelText('만든 토큰 붙여넣기'))
+    await user.paste('github_pat_new')
+    await tap('연결하기')
+    await waitFor(() => expect(changesScreen()).not.toBeNull())
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(posts()).toHaveLength(before)
+  })
+
+  test.each([
+    ['인터넷이 없으면', new NetworkError()],
+    ['토큰이 만료됐으면', new AuthError()],
+  ])('앱을 켰을 때 %s 아무 말도 하지 않는다. 커밋하기를 누르면 그때 다시 확인한다', async (_, error) => {
+    await loseAnswer()
+    intercept('GET git/ref/heads/feat/a', () => Promise.reject(error))
+    restartApp()
+    await editorWith(editedA.text)
+    await waitFor(() => expect(sent('GET git/ref/heads/feat/a')).toHaveLength(1))
+    await settle()
+    expect(alerts()).toEqual([])
+    expect(screen.queryByText(BAD_TOKEN)).toBeNull()
+
+    stopIntercepting()
+    await openChanges('변경 1')
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(1)
+  })
+
+  test('확인하는 동안에는 커밋, 되돌리기, 레포 바꾸기만 기다린다. 편집은 이어서 하고 메시지도 적는다', async () => {
+    await loseAnswer()
+    const release = hold('GET git/ref/heads/feat/a')
+    restartApp()
+    const view = await editorWith(editedA.text)
+    type(view, '// 확인하는 동안')
+    leavePage()
+    // 올리는 중이라고 하지 않는다
+    await openChanges('변경 1')
+    expect(screen.getByText(CHECKING)).toBeTruthy()
+    expect(commitButton().disabled).toBe(true)
+    expect(change('A.java').getByRole<HTMLButtonElement>('button', { name: '되돌리기' }).disabled).toBe(true)
+    await fill(message(), '다음 커밋')
+    await closeChanges()
+    await tap('파일 목록')
+    expect(button('레포 바꾸기')!.disabled).toBe(true)
+    await tap(/B\.java/)
+    await editorWith('class B {}\n')
+
+    release()
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(screen.queryByText(CHECKING)).toBeNull()
+    expect(message().value).toBe('다음 커밋')
+    expect(await drafts('feat/a')).toEqual([[editedA.text, `${editedA.text}// 확인하는 동안`]])
+  })
+
+  test.each([
+    ['이미 있는 브랜치면', new ApiError(422, 'Reference already exists')],
+    ['권한이 없으면', new ApiError(403, '비밀')],
+    ['토큰이 만료됐으면', new AuthError()],
+  ])('마지막 요청 바로 앞에서 폰에 적어 두고, 깃허브가 거절하면 지운다: %s', async (_, error) => {
+    await readyFor('feat/a')
+    let kept: Awaited<ReturnType<typeof recorded>> = []
+    intercept('POST git/refs', async () => {
+      kept = await recorded()
+      throw error
+    })
+    await user.click(commitButton())
+    await waitFor(() => expect(kept).toMatchObject([{ next: { branch: 'feat/a' }, message: '고침', isNew: true }]))
+    await waitFor(async () => expect(await recorded()).toEqual([]))
+  })
+
+  test('폰에 적지 못해도 커밋한다. 답까지 받지 못했으면 앱을 끄기 전까지는 찾을 수 있다', async () => {
+    breakStorage('sent')
+    await loseAnswer()
+    expect(await recorded()).toEqual([])
+    await tap('다시 시도')
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(1)
+
+    await closeChanges()
+    type(await editorWith(editedA.text), '// 하나 더')
+    leavePage()
+    await openChanges('변경 1')
+    await fill(message(), '하나 더')
+    await fill(newBranch(), 'feat/b')
+    await user.click(commitButton())
+    await committedTo('feat/b')
+  })
+
+  test('찾은 커밋을 폰에 정리하지 못하면 알리고, 다시 시도하면 정리한다', async () => {
+    await loseAnswer()
+    const release = hold('GET git/ref/heads/feat/a')
+    restartApp()
+    await editorWith(editedA.text)
+    const broken = breakStorage('workspaces')
+    release()
+    await openChanges('커밋 결과')
+    await screen.findByText(UNSETTLED)
+    broken.mockRestore()
+    await tap('다시 시도')
+    await committedTo('feat/a')
+    expect(sent('POST git/commits')).toHaveLength(1)
+    expect(await drafts('main')).toEqual([])
+  })
+
+  /** 레포 바꾸기로 이 레포의 다른 브랜치를 연다 */
+  async function openBranch(name: RegExp) {
+    if (!listIsOpen()) await tap('파일 목록')
+    await tap('레포 바꾸기')
+    await tap(/^me\/apco/)
+    await tap(name)
+    await findButton('레포 바꾸기')
+  }
+
+  test('그 브랜치를 열어 이어서 커밋했으면, 돌아와 앞선 커밋을 찾아도 폰에 있는 새 커밋을 옛것으로 바꾸지 않는다', async () => {
+    await loseAnswer()
+    await closeChanges()
+    await openBranch(/feat\/a/)
+    await tap(/B\.java/)
+    type(await editorWith('class B {}\n'), '// 이어서\n')
+    leavePage()
+    await openChanges('변경 1')
+    await fill(message(), '이어서')
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await committedTo('feat/a')
+    const newer = await getWorkspace('me/apco', 'feat/a')
+
+    await closeChanges()
+    await openBranch(/main/)
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(screen.getByText('고친 파일이 없어요')).toBeTruthy()
+    expect((await getLastWorkspace())?.branch).toBe('main')
+    expect(await getWorkspace('me/apco', 'feat/a')).toEqual(newer)
+    expect(sent('POST git/commits')).toHaveLength(2)
+  })
+
+  test('그 브랜치를 열어 따로 쓴 글이 있으면 지금 브랜치에 남는다. 결과와 PR은 보여준다', async () => {
+    await loseAnswer('feat/a', [editedA, editedB])
+    await usedPhone({ branch: 'feat/a', drafts: [{ path: A, baseText: editedA.text, text: '따로 쓴 글\n' }] })
+    await usedPhone({ branch: 'main', drafts: [{ ...editedB, text: `${editedB.text}// 더 고침` }] })
+    const release = hold('GET git/ref/heads/feat/a')
+    restartApp()
+    await editorWith(editedA.text)
+    release()
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect(screen.getByText('feat/a → main')).toBeTruthy()
+    expect((await getLastWorkspace())?.branch).toBe('main')
+    expect(await drafts('feat/a')).toEqual([[editedA.text, '따로 쓴 글\n']])
+    expect(await drafts('main')).toEqual([[editedB.baseText, `${editedB.text}// 더 고침`]])
+    // 열려 있던 A.java는 이 브랜치에 없는 내용이었다
+    await closeChanges()
+    expect(listIsOpen()).toBe(true)
+    await tap(/A\.java/)
+    await editorWith('class A {}\n')
+  })
+
+  test('그사이 브랜치를 새로 읽었으면 결과만 보여준다. 새로 쓴 글은 그 브랜치에 그대로 있다', async () => {
+    await loseAnswer()
+    await discard('A.java')
+    await screen.findByText('고친 파일이 없어요')
+    const theirs = 'class A { /* 남이 고침 */ }\n'
+    gh.moveBranch('me/apco', 'main', { ...files, [A]: theirs })
+    const release = hold('GET git/ref/heads/feat/a')
+    restartApp()
+    const view = await editorWith(theirs)
+    type(view, '// 새로 쓴 글')
+    leavePage()
+    release()
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+    expect((await getLastWorkspace())?.branch).toBe('main')
+    expect(await drafts('main')).toEqual([[theirs, `${theirs}// 새로 쓴 글`]])
+    expect(await recorded()).toEqual([])
+    await closeChanges()
+    expect(await editorWith(`${theirs}// 새로 쓴 글`)).toBe(view)
   })
 })
 

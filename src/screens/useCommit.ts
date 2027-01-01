@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { trackJob } from '../editor/autosave'
 import { ApiError, AuthError, NetworkError, type GitHub } from '../github/client'
 import {
@@ -8,29 +8,31 @@ import {
   ConflictError,
   createPullRequest,
   suggestBranch,
+  type Target,
 } from '../github/commit'
-import { listDrafts, write, type Draft, type SavedWorkspace } from '../store/db'
+import { listDrafts, write, type SavedWorkspace, type SentCommit } from '../store/db'
 import type { DraftSession } from '../store/session'
 import { lastMessage, rememberMessage } from '../store/workspace'
 import { errorText } from './Notice'
+import { useUnanswered, type Landed } from './useUnanswered'
 
 const NAME_TAKEN = '이미 있는 브랜치예요. 다른 이름을 써 주세요'
 const NAME_REFUSED = '깃허브가 이 브랜치를 받지 않았어요. 이름을 바꾸거나 레포의 규칙을 확인해 주세요'
-const MAYBE_LANDED =
-  '조금 전 커밋이 이미 올라갔을 수 있어요. 깃허브에서 확인하거나 새 브랜치 이름으로 커밋해 주세요'
+const NO_PR_PERMISSION =
+  '토큰에 PR을 만들 권한이 없어요. 토큰의 Pull requests 권한을 Read and write로 바꾼 뒤 다시 시도해 주세요'
 
 /** 깃이 받아 주는 브랜치 이름인지 */
 export const isBranchName = (name: string) =>
   !/^(HEAD)?$|[\s\x00-\x1f\x7f~^:?*[\\]|\.\.|@\{|\/\/|^[/-]|[/.]$|\.lock(\/|$)|(^|\/)\./.test(name)
 
-/** 깃허브에 올라간 커밋. 폰에도 정리해야 끝난다 */
-type Landed = {
-  drafts: Draft[]
-  next: SavedWorkspace
-  title: string
-  /** 브랜치도 이 커밋이 만들었다 */
-  isNew: boolean
-}
+/** 깃허브가 분명히 거절했는지(4xx). 그 밖에는 올라갔는데 답만 받지 못했을 수 있다 */
+const isRefused = (e: unknown) =>
+  [AuthError, BranchExistsError, BranchRejectedError, ConflictError].some((refusal) => e instanceof refusal) ||
+  (e instanceof ApiError && e.status >= 400 && e.status < 500)
+
+/** 토큰에 이 일을 할 권한이 없다는 답인지. 요청이 너무 많아도 403이라 문구까지 본다 */
+const lacksPermission = ({ status, message }: ApiError) =>
+  status === 404 || (status === 403 && message === 'Resource not accessible by personal access token')
 
 type Outcome =
   | { kind: 'committed'; branch: string }
@@ -45,20 +47,21 @@ type Offer = {
   base: string
   title: string
   url?: string
-  /** 깃허브가 거절한 적이 있다. 앱을 다시 켜기 전에 만든 PR이 이미 있을 수 있다 */
+  /** 깃허브가 거절한 적이 있다. 이미 만든 PR이 있거나 토큰에 권한이 없어, 남은 일로 치지 않는다 */
   refused?: boolean
   failure?: { text: string; canRetry: boolean }
 }
 
-type Job = 'commit' | 'pr' | 'undo'
+/** check는 답을 받지 못한 커밋이 올라갔는지 뒤에서 확인하는 일이다 */
+type Job = 'commit' | 'pr' | 'undo' | 'check'
 
 interface CommitOptions {
   gh: GitHub
   session: DraftSession
   /** 열린 파일을 저장한다. 저장하지 못했으면 false */
   flush(): Promise<boolean>
-  /** 폰에 정리까지 끝난 뒤 부른다 */
-  onCommitted(next: SavedWorkspace): Promise<void>
+  /** 폰에 정리까지 끝난 뒤 부른다. outdated는 편집기에 열려 있으면 닫아야 하는 파일이다 */
+  onCommitted(outdated: string[]): Promise<void>
   onAuthError(): void
 }
 
@@ -74,21 +77,35 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   const [offer, setOffer] = useState<Offer | null>(null)
   const [unseen, setUnseen] = useState(false)
   // 화면이 다시 그려지기 전에 온 두 번째 누름도 막아야 하므로 state로는 늦다
-  const running = useRef<Promise<void> | null>(null)
+  const running = useRef<{ job: Job; done: Promise<void> } | null>(null)
   /** 깃허브에 올라갔지만 폰에는 아직 정리하지 못한 커밋 */
   const landed = useRef<Landed | null>(null)
-  /** 올라갔는지 모르는 채로 끝난 브랜치 */
-  const unconfirmed = useRef(new Set<string>())
+  const { unanswered, unrecorded, findLanded, keepRecord } = useUnanswered(gh, session)
+  /** 깃허브를 기다리는 사이에 다른 파일을 열 수 있어, 그때의 것을 부른다. 화면을 떠났으면 null이다 */
+  const latest = useRef<Pick<CommitOptions, 'flush' | 'onCommitted'> | null>(null)
+  useLayoutEffect(() => {
+    latest.current = { flush, onCommitted }
+    return () => {
+      latest.current = null
+    }
+  })
 
   useEffect(
     () =>
       trackJob(() => {
-        // 정리하지 못한 채 새로고침하면 올라간 줄 모르고 또 커밋하게 된다
-        if (landed.current && !running.current) throw new Error('올라간 커밋을 폰에 정리하지 못했습니다')
-        return running.current
+        // 확인은 끊겨도 된다. 다시 열면 또 확인한다
+        if (running.current && running.current.job !== 'check') return running.current.done
+        // 폰에 적혀 있지 않으면 다시 열었을 때 찾지 못하고, 올라간 줄 모르고 또 커밋하게 된다
+        if (unrecorded.current) throw new Error('보낸 커밋을 폰에 적지 못했습니다')
+        return null
       }),
     [],
   )
+
+  useEffect(() => {
+    // 알아내지 못해도 알리지 않는다. 기록이 남아 커밋할 때 또 확인한다
+    checkEarlier().catch(() => {})
+  }, [])
 
   const target = picked ?? (session.workspace().branch.startsWith('phone/') ? 'current' : 'new')
   const newBranch = typedName ?? suggestedName
@@ -128,21 +145,51 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     if (running.current) return
     setBusy(job)
     try {
-      await (running.current = work())
+      const done = work()
+      running.current = { job, done }
+      await done
     } finally {
       running.current = null
       setBusy(null)
     }
   }
 
+  /** 앱을 끄기 전에 답을 받지 못한 커밋이 있으면, 올라갔는지 보고 정리한다 */
+  async function checkEarlier() {
+    const [newest] = await session.sent()
+    if (!newest || !latest.current) return
+    if (newest.isNew) {
+      // 앞선 요청이 이제야 올라갈 수도 있다. 이름이 바뀌면 같은 변경이 두 브랜치에 올라간다
+      setPicked('new')
+      setTypedName(newest.next.branch)
+    }
+    await run('check', async () => {
+      const found = await findLanded()
+      if (found) await settle(found)
+    })
+  }
+
+  /** 답을 받지 못한 커밋부터 찾아 정리한다. 찾았거나 확인하지 못해서 새로 보내면 안 되면 true */
+  async function resolveUnanswered(mine?: SentCommit): Promise<boolean> {
+    try {
+      const found = await findLanded(mine)
+      if (!found) return false
+      await settle(found)
+    } catch (e) {
+      explain(e)
+    }
+    return true
+  }
+
   async function send() {
     forgetResults()
+    if (await resolveUnanswered()) return
     const isNew = target === 'new'
     const name = newBranch.trim()
     if (isNew && !isBranchName(name)) return finish({ kind: 'bad-name', text: '쓸 수 없는 브랜치 이름이에요' })
 
     // 저장하지 못한 글자가 있으면 보내지 않는다. 그 글자만 빠진 커밋이 된다
-    if (!(await flush())) return
+    if (!(await latest.current?.flush())) return
     const workspace = session.workspace()
     const drafts = await session.drafts()
     if (drafts.length === 0) return
@@ -157,27 +204,36 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     if (isNew) setTypedName(name)
     // 멈춘 탭은 이어서 올리지 않는다. 올라가도 폰에 적을 수 없어, 넘겨받은 탭에서 같은 변경을 또 커밋하게 된다
     const uploader: GitHub = { ...gh, request: (method, path, body) => write(() => gh.request(method, path, body)) }
+    const earlier = unanswered.current
+    let mine: SentCommit | undefined
+    const beforeRef = (next: SavedWorkspace) => {
+      mine = { drafts, next, message: text, isNew }
+      unanswered.current = [mine, ...earlier]
+      return keepRecord()
+    }
     let next: SavedWorkspace
     try {
-      next = await commitDrafts(uploader, workspace, drafts, text, isNew ? { kind: 'new', branch } : { kind: 'current' })
+      const to: Target = isNew ? { kind: 'new', branch } : { kind: 'current' }
+      next = await commitDrafts(uploader, workspace, drafts, text, to, beforeRef)
     } catch (e) {
-      return explain(e, branch, isNew)
+      // 답이 끊기면 브라우저가 스스로 다시 보내기도 한다. 그러면 이 커밋이나 앞선 커밋이 이미 올라가 있어서 거절당한다
+      if ((e instanceof BranchExistsError || e instanceof ConflictError) && (await resolveUnanswered(mine))) return
+      if (isRefused(e) && mine) {
+        unanswered.current = earlier
+        await keepRecord()
+      }
+      return explain(e, isNew)
     }
-    // 깃허브는 256자가 넘는 PR 제목을 거절한다
-    landed.current = { drafts, next, title: text.split('\n', 1)[0].trim().slice(0, 256), isNew }
-    await settle(landed.current)
+    await settle({ drafts, next, message: text, isNew, foundLater: false })
   }
 
-  /** 올리지 못한 까닭을 알린다 */
-  function explain(e: unknown, branch: string, isNew: boolean) {
+  /** 올리지 못했거나, 올라갔는지 확인하지 못한 까닭을 알린다 */
+  function explain(e: unknown, isNew = false) {
     if (e instanceof AuthError) return onAuthError()
-    const maybeLanded = unconfirmed.current.has(branch)
-    if (e instanceof BranchExistsError) {
-      return maybeLanded ? fail(MAYBE_LANDED) : finish({ kind: 'bad-name', text: NAME_TAKEN })
-    }
+    if (e instanceof BranchExistsError) return finish({ kind: 'bad-name', text: NAME_TAKEN })
     if (e instanceof ConflictError) {
       setPicked('new')
-      return fail(maybeLanded ? MAYBE_LANDED : '그사이 브랜치가 바뀌었어요. 새 브랜치에 커밋해 주세요')
+      return fail('그사이 브랜치가 바뀌었어요. 새 브랜치에 커밋해 주세요')
     }
     if (e instanceof BranchRejectedError) {
       // 회사 규칙에 걸렸거나, 이미 있는 phone 브랜치 때문에 phone/…을 만들 수 없는 이름이다
@@ -185,8 +241,6 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       setPicked('new')
       return fail('이 브랜치에는 바로 커밋할 수 없어요. 새 브랜치에 커밋해 주세요')
     }
-    // 4xx는 확실한 거절이다. 그 밖에는 올라갔는데 답만 받지 못했을 수 있다
-    if (!(e instanceof ApiError && e.status >= 400 && e.status < 500)) unconfirmed.current.add(branch)
     const text =
       e instanceof NetworkError
         ? '인터넷이 끊겨 커밋됐는지 확인하지 못했어요. 코드는 폰에 남아 있어요'
@@ -195,21 +249,35 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   }
 
   /** 올라간 커밋을 폰에도 정리한다 */
-  async function settle({ drafts, next, title, isNew }: Landed) {
+  async function settle(commit: Landed) {
+    const { drafts, next, isNew, foundLater } = commit
+    if (foundLater) {
+      // 그사이 되돌린 파일은 저장된 글로 가리므로, 친 글부터 저장한다.
+      // 저장하지 못했거나 화면을 떠났으면 그만둔다. 기록이 남아 다음에 또 찾는다
+      const saved = await latest.current?.flush()
+      if (!saved || !latest.current) return
+    }
+    landed.current = commit
+    let outdated: string[]
     try {
-      await session.settle(drafts, next)
+      outdated = await session.settle(drafts, next, foundLater)
     } catch {
       return finish({ kind: 'unsettled' })
     }
     landed.current = null
+    unanswered.current = []
+    unrecorded.current = false
     const { repo, branch, defaultBranch } = next
+    // 그사이 다르게 적은 메시지는 다음 커밋의 것이다
+    const isSent = (text: string) => text.trim() === commit.message
     // 목록을 다시 읽는 사이에 페이지가 꺼져도, 끝난 커밋의 메시지가 다음 커밋에 나오지 않게 먼저 지운다
-    rememberMessage(repo, '')
-    await onCommitted(next)
+    if (isSent(lastMessage(repo))) rememberMessage(repo, '')
+    await latest.current?.onCommitted(outdated)
     // 어디서 갈라져 나왔는지 모르거나 그 이름으로 다시 만든 브랜치면 기본 브랜치로 보낸다
     const base = next.base && next.base !== branch ? next.base : defaultBranch
-    unconfirmed.current.clear()
-    writeMessage('')
+    // 깃허브는 256자가 넘는 PR 제목을 거절한다
+    const title = commit.message.split('\n', 1)[0].trim().slice(0, 256)
+    setMessage((text) => (isSent(text) ? '' : text))
     setPicked(null)
     setTypedName(null)
     suggestName()
@@ -239,11 +307,14 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
         setOffer({ ...offer, url: await createPullRequest(gh, offer), failure: undefined })
       } catch (e) {
         if (e instanceof AuthError) return onAuthError()
+        const forbidden = e instanceof ApiError && lacksPermission(e)
         const refused = e instanceof ApiError && e.status === 422
-        const text = refused
-          ? `PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지, ${offer.base} 브랜치가 아직 있는지 확인해 주세요`
-          : errorText(e)
-        setOffer({ ...offer, refused: refused || offer.refused, failure: { text, canRetry: !refused } })
+        let text = errorText(e)
+        if (forbidden) text = NO_PR_PERMISSION
+        if (refused) {
+          text = `PR을 만들지 못했어요. 이 브랜치의 PR이 이미 있는지, ${offer.base} 브랜치가 아직 있는지 확인해 주세요`
+        }
+        setOffer({ ...offer, refused: forbidden || refused || offer.refused, failure: { text, canRetry: !refused } })
       }
       setUnseen(true)
     })

@@ -79,7 +79,7 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
   useLayoutEffect(() => {
     changesShown.current = changesOpen
   }, [changesOpen])
-  const commit = useCommit({ gh, session, flush, onCommitted: refreshDrafts, onAuthError })
+  const commit = useCommit({ gh, session, flush, onCommitted: closeOutdated, onAuthError })
 
   useAfterBreak(() => void refreshAfterBreak().catch(() => {}))
   /** 편집기와 새 파일에 들어온 입력의 수 */
@@ -140,6 +140,17 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
     } catch {
       return false
     }
+  }
+
+  /** 커밋을 정리한 뒤에 부른다. 이제 틀린 내용이 열려 있으면 닫는다. 그 틈에 친 글을 저장하지 못했으면 닫지 않는다 */
+  async function closeOutdated(outdated: string[]) {
+    if (file && outdated.includes(file.path) && (await flush())) {
+      flushSync(() => {
+        setFile((now) => (now === file ? null : now))
+        setListOpen(true)
+      })
+    }
+    await refreshDrafts()
   }
 
   /** 여는 중이던 것을 그만두고 새 일을 시작한다 */

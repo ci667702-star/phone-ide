@@ -146,6 +146,33 @@ describe('레포 고르기', () => {
     expect(rows()).toEqual(['main', '●old'])
   })
 
+  test('레포를 고르면, 깃허브에서 지워진 브랜치의 파일 목록을 폰에서도 지운다', async () => {
+    for (const branch of ['dev', 'phone/x', 'main']) await usedPhone({ branch })
+    gh.moveBranch('me/apco', 'dev', null)
+    openApp()
+    await tap('레포 바꾸기')
+    await tap('me/apco')
+    await waitFor(async () => expect(await getWorkspace('me/apco', 'dev')).toBeNull())
+    expect(await getWorkspace('me/apco', 'phone/x')).not.toBeNull()
+    expect(await getWorkspace('me/apco', 'main')).not.toBeNull()
+  })
+
+  test('지워진 브랜치를 폰에서 지우지 못해도 알리지 않고 이어 간다', async () => {
+    for (const branch of ['dev', 'main']) await usedPhone({ branch })
+    gh.moveBranch('me/apco', 'dev', null)
+    openApp()
+    await tap('레포 바꾸기')
+    const broken = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
+      throw new DOMException('실패', 'UnknownError')
+    })
+    await tap('me/apco')
+    await screen.findByRole('button', { name: 'phone/x' })
+    await waitFor(() => expect(broken).toHaveBeenCalled())
+    await settle()
+    expect(rows()).toEqual(['main', 'phone/x'])
+    expect(alerts()).toEqual([])
+  })
+
   test('빈 레포', async () => {
     await picker()
     await tap('me/empty')

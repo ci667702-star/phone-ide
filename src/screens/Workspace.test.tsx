@@ -61,7 +61,7 @@ test('읽는 사이에 커밋이 정리되면 옛 내용을 버리고 새 커밋
   editor().dispatch({ changes: { from: 0, insert: 'x' } })
   window.dispatchEvent(new Event('pagehide'))
   await screen.findByRole('img', { name: '커밋 안 됨' })
-  expect(await listDrafts('me/apco', 'phone/x')).toEqual([
+  expect(await listDrafts('me/apco', 'phone/x')).toMatchObject([
     { ...committed, branch: 'phone/x', path: 'A.java', baseText: '커밋된 내용', text: 'x커밋된 내용' },
   ])
   expect(await listDrafts('me/apco', 'main')).toEqual([])
