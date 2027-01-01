@@ -474,6 +474,9 @@ describe('줄바꿈이 섞인 파일의 줄 끝', () => {
         const changes = edit(lf, (pos) => pos)
         const where = `run ${run} step ${step} kind ${kind}: ${JSON.stringify([old.toString(), anchor, head, from, to, insert, cut, view.state.sliceDoc()])}`
         expect(view.state.sliceDoc().replace(/\r\n/g, '\n'), where).toBe(lf.state.sliceDoc())
+        const mixedText = view.state.sliceDoc()
+        for (const { anchor, head } of view.state.selection.ranges)
+          for (const pos of [anchor, head]) expect(mixedText.slice(pos - 1, pos + 1), where).not.toBe('\r\n')
         const newEndings = endings(view.state.doc)
         // 치거나 화면 키보드처럼 고쳤으면, 지워지지 않은 줄바꿈도 그대로여야 한다.
         // '\n'부터 지우기만 한 것은 뺀다. 남는 '\n'이 앞줄의 것이 된다
