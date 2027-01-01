@@ -286,12 +286,13 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     // 깃허브는 256자가 넘는 PR 제목을 거절한다
     const title = commit.message.split('\n', 1)[0].trim().slice(0, 256)
     setMessage((text) => (isSent(text) ? '' : text))
-    // 나중에 찾은 커밋이면, 남은 변경을 올리려고 적어 둔 새 브랜치 이름은 남긴다
+    // 나중에 찾은 커밋이면, 남은 변경을 올리려고 적어 둔 새 브랜치 이름은 남긴다. 비운 칸은 이름이 아니다
+    const typed = chosen?.typedName?.trim()
     const keepsName =
       foundLater &&
       chosen?.target === 'new' &&
-      chosen.typedName !== null &&
-      chosen.typedName.trim() !== branch &&
+      !!typed &&
+      typed !== branch &&
       // 읽지 못하면 남은 것이 없는 것으로 보고 지운다. 커밋의 결과는 알려야 한다
       (await session.drafts().catch(() => [])).length > 0
     setPicked(keepsName ? 'new' : null)

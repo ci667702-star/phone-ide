@@ -1001,6 +1001,14 @@ describe('답을 받지 못한 커밋', () => {
     expect(newBranch().value).toBe('feat/other')
   })
 
+  test('브랜치 이름 칸을 비워 두었으면, 빈 칸을 남기지 않고 새 이름을 보여준다', async () => {
+    await writeMoreAfterLoss()
+    await user.clear(newBranch())
+    await user.click(commitButton())
+    await foundEarlier('feat/a')
+    expect(newBranch().value).toMatch(/^phone\//)
+  })
+
   test('올라간 파일을 손으로 되돌리고 다른 파일을 고쳤어도 같다', async () => {
     const view = await loseAnswer()
     await closeChanges()
