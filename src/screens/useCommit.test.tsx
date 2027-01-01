@@ -46,7 +46,7 @@ test.each(['PR 링크를', 'PR을 거절당한 것을'])(
       })
       act(() => result.current.commit())
       await waitFor(() => expect(result.current.busy).toBeNull())
-      expect(result.current.outcome).toEqual({ kind: 'committed', branch: 'feat/a' })
+      expect(result.current.outcome).toEqual({ kind: 'committed', branch: 'feat/a', foundLater: false })
     }
 
     await commitToNewBranch()
@@ -90,7 +90,7 @@ test('지난 커밋을 확인하는 사이에 다른 작업 공간을 열었으�
   expect(settle).not.toHaveBeenCalled()
 
   const stayed = render()
-  await waitFor(() => expect(stayed.result.current.outcome).toEqual({ kind: 'committed', branch: 'dev' }))
+  await waitFor(() => expect(stayed.result.current.outcome).toEqual({ kind: 'committed', branch: 'dev', foundLater: true }))
   expect(settle).toHaveBeenCalledTimes(1)
 })
 

@@ -316,6 +316,10 @@ describe('답을 받지 못한 커밋', () => {
     return arrive
   }
 
+  /** 찾은 커밋 뒤에 아직 올리지 않은 변경이 남았다 */
+  const foundEarlier = (branch: string) =>
+    screen.findByText(`지난 커밋은 ${branch} 브랜치에 올라가 있었어요. 지금 변경은 아직 커밋하지 않았어요`)
+
   /** 폰에 적힌, main에서 보내고 답을 받지 못한 커밋 */
   const recorded = async () => getSent((await getWorkspace('me/apco', 'main'))!)
   const drafts = async (branch: string) =>
@@ -585,7 +589,7 @@ describe('답을 받지 못한 커밋', () => {
     await waitFor(async () => expect(await drafts('main')).toEqual([['class A {}\n', `${editedA.text}// 더 고침`]]))
     await waitFor(() => expect(commitButton().disabled).toBe(false))
     await find()
-    await committedTo('feat/a')
+    await foundEarlier('feat/a')
     expect(changedNames()).toEqual(['A.java'])
     expect(await drafts('feat/a')).toEqual([[editedA.text, `${editedA.text}// 더 고침`]])
     expect(await drafts('main')).toEqual([])
@@ -614,7 +618,7 @@ describe('답을 받지 못한 커밋', () => {
     await openChanges('변경 1')
     await fill(message(), '새 일')
     await find()
-    await committedTo(branch)
+    await foundEarlier(branch)
     expect(changedNames()).toEqual(['A.java'])
     expect(await drafts('main')).toEqual([['class A {}\n', 'class A {}\n// 새 일\n']])
     expect(await drafts('feat/a')).toEqual([])
@@ -766,7 +770,7 @@ describe('답을 받지 못한 커밋', () => {
 
     release()
     await openChanges('커밋 결과')
-    await committedTo('feat/a')
+    await foundEarlier('feat/a')
     expect(screen.queryByText(CHECKING)).toBeNull()
     expect(message().value).toBe('다음 커밋')
     expect(await drafts('feat/a')).toEqual([[editedA.text, `${editedA.text}// 확인하는 동안`]])
@@ -864,7 +868,7 @@ describe('답을 받지 못한 커밋', () => {
     await editorWith(editedA.text)
     release()
     await openChanges('커밋 결과')
-    await committedTo('feat/a')
+    await foundEarlier('feat/a')
     expect(screen.getByText('feat/a → main')).toBeTruthy()
     expect((await getLastWorkspace())?.branch).toBe('main')
     expect(await drafts('feat/a')).toEqual([[editedA.text, '따로 쓴 글\n']])
@@ -889,12 +893,132 @@ describe('답을 받지 못한 커밋', () => {
     leavePage()
     release()
     await openChanges('커밋 결과')
-    await committedTo('feat/a')
+    await foundEarlier('feat/a')
     expect((await getLastWorkspace())?.branch).toBe('main')
     expect(await drafts('main')).toEqual([[theirs, `${theirs}// 새로 쓴 글`]])
     expect(await recorded()).toEqual([])
     await closeChanges()
     expect(await editorWith(`${theirs}// 새로 쓴 글`)).toBe(view)
+  })
+
+  /** 답을 받지 못한 뒤에 더 쓰고, 다음 커밋의 메시지와 브랜치 이름까지 적는다 */
+  async function writeMoreAfterLoss() {
+    const view = await loseAnswer()
+    await closeChanges()
+    type(view, '// 새 일')
+    leavePage()
+    await openChanges('변경 1')
+    await fill(message(), '새 일')
+    await fill(newBranch(), 'feat/other')
+    return view
+  }
+
+  /** 남은 변경을 feat/other에 올린다. 찾은 커밋 위에 쌓이고, 두 번 보낸 것은 없다 */
+  async function commitRest() {
+    const [, , first] = sent('POST git/refs')[0]
+    await user.click(commitButton())
+    await committedTo('feat/other')
+    expect(sent('POST git/refs')).toHaveLength(2)
+    expect(sent('POST git/commits')).toHaveLength(2)
+    const [, , second] = sent('POST git/commits')[1]
+    expect((second as { parents: string[] }).parents).toEqual([(first as { sha: string }).sha])
+    expect(await gh.listBranches('me/apco')).toContain('feat/other')
+  }
+
+  test('커밋하기를 눌러 지난 커밋을 찾았으면 새 일은 아직이라고 알리고, 적은 브랜치 이름으로 이어서 올린다', async () => {
+    await writeMoreAfterLoss()
+    await user.click(commitButton())
+    await foundEarlier('feat/a')
+    expect(screen.queryByText('feat/a 브랜치에 커밋했어요')).toBeNull()
+    expect(sent('POST git/commits')).toHaveLength(1)
+    expect(toNew().checked).toBe(true)
+    expect(newBranch().value).toBe('feat/other')
+    expect(message().value).toBe('새 일')
+    await commitRest()
+    expect(await onGitHub('feat/other', A)).toEqual(text(`${editedA.text}// 새 일`))
+  })
+
+  // phone/ 브랜치로 옮기면 지금 브랜치에 바로가 기본이 된다
+  test('찾은 커밋이 phone/ 브랜치에 있어도, 적어 둔 이름과 새 브랜치를 그대로 둔다', async () => {
+    const view = await loseAnswer('phone/y')
+    await fill(newBranch(), 'feat/other')
+    await closeChanges()
+    type(view, '// 새 일')
+    leavePage()
+    await openChanges('변경 1')
+    await tap('다시 시도')
+    await foundEarlier('phone/y')
+    expect(toNew().checked).toBe(true)
+    expect(newBranch().value).toBe('feat/other')
+  })
+
+  test('올라간 파일을 손으로 되돌리고 다른 파일을 고쳤어도 같다', async () => {
+    const view = await loseAnswer()
+    await closeChanges()
+    rewrite(view, 'class A {}\n')
+    await tap('파일 목록')
+    await tap(/B\.java/)
+    type(await editorWith('class B {}\n'), '// 새 일\n')
+    leavePage()
+    await openChanges('변경 1')
+    await fill(message(), '새 일')
+    await fill(newBranch(), 'feat/other')
+    await user.click(commitButton())
+    await foundEarlier('feat/a')
+    expect(changedNames()).toEqual(['B.java'])
+    expect(newBranch().value).toBe('feat/other')
+    await commitRest()
+    expect(await onGitHub('feat/other', A)).toEqual(text(editedA.text))
+    expect(await onGitHub('feat/other', B)).toEqual(text('class B {}\n// 새 일\n'))
+  })
+
+  test('더 쓰고 다시 시도해도 알린다. 남은 변경을 쳐서 없애면 커밋했다는 말만 남는다', async () => {
+    const view = await loseAnswer()
+    await closeChanges()
+    type(view, '// 새 일')
+    leavePage()
+    await openChanges('변경 1')
+    await tap('다시 시도')
+    await foundEarlier('feat/a')
+    // 찾은 커밋의 브랜치 이름은 다음 커밋의 것이 아니다
+    expect(toNew().checked).toBe(true)
+    expect(newBranch().value).toMatch(/^phone\//)
+    await closeChanges()
+    rewrite(view, editedA.text)
+    await openChanges('커밋 결과')
+    await committedTo('feat/a')
+  })
+
+  test('앱을 켤 때 찾았어도, 남은 변경이 있으면 알린다', async () => {
+    const view = await loseAnswer()
+    await closeChanges()
+    type(view, '// 새 일')
+    leavePage()
+    await waitFor(async () => expect(await drafts('main')).toEqual([['class A {}\n', `${editedA.text}// 새 일`]]))
+    restartApp()
+    await openChanges('커밋 결과')
+    await foundEarlier('feat/a')
+  })
+
+  test('남은 변경이 없으면 커밋했다고만 하고, 적어 둔 브랜치 이름은 지운다', async () => {
+    const view = await loseAnswer()
+    await fill(newBranch(), 'feat/other')
+    await tap('다시 시도')
+    await committedTo('feat/a')
+    await closeChanges()
+    type(view, '// 하나 더')
+    leavePage()
+    await openChanges('변경 1')
+    expect(newBranch().value).toMatch(/^phone\//)
+  })
+
+  test('지금 브랜치를 골라 두었으면, 적어 둔 브랜치 이름은 지운다', async () => {
+    await writeMoreAfterLoss()
+    await user.click(toCurrent())
+    await user.click(commitButton())
+    await foundEarlier('feat/a')
+    expect(toNew().checked).toBe(true)
+    expect(newBranch().value).toMatch(/^phone\//)
   })
 })
 

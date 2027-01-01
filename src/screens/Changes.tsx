@@ -260,7 +260,14 @@ function CommitForm({ branch, hasChanges, commit }: { branch: string; hasChanges
         {busy === 'commit' && <p>올리는 중이에요</p>}
         {busy === 'pr' && <p>PR을 만드는 중이에요</p>}
         {busy === 'check' && <p>지난 커밋이 올라갔는지 확인하는 중이에요</p>}
-        {!busy && outcome?.kind === 'committed' && <p>{`${outcome.branch} 브랜치에 커밋했어요`}</p>}
+        {!busy && outcome?.kind === 'committed' && (
+          <p>
+            {/* 나중에 찾은 커밋에는 그 뒤에 쓴 것이 없다. 이번에 커밋한 것처럼 보이면 안 된다 */}
+            {outcome.foundLater && hasChanges
+              ? `지난 커밋은 ${outcome.branch} 브랜치에 올라가 있었어요. 지금 변경은 아직 커밋하지 않았어요`
+              : `${outcome.branch} 브랜치에 커밋했어요`}
+          </p>
+        )}
       </div>
       {!busy && outcome?.kind === 'failed' && (
         <Notice text={outcome.text} onRetry={outcome.canRetry && canCommit ? commit.commit : undefined} />

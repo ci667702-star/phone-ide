@@ -35,7 +35,7 @@ const lacksPermission = ({ status, message }: ApiError) =>
   status === 404 || (status === 403 && message === 'Resource not accessible by personal access token')
 
 type Outcome =
-  | { kind: 'committed'; branch: string }
+  | { kind: 'committed'; branch: string; foundLater: boolean }
   | { kind: 'failed'; text: string; canRetry: boolean }
   | { kind: 'bad-name'; text: string }
   | { kind: 'unsettled' }
@@ -82,13 +82,9 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   const landed = useRef<Landed | null>(null)
   const { unanswered, unrecorded, findLanded, keepRecord } = useUnanswered(gh, session)
   /** 깃허브를 기다리는 사이에 다른 파일을 열 수 있어, 그때의 것을 부른다. 화면을 떠났으면 null이다 */
-  const latest = useRef<Pick<CommitOptions, 'flush' | 'onCommitted'> | null>(null)
-  useLayoutEffect(() => {
-    latest.current = { flush, onCommitted }
-    return () => {
-      latest.current = null
-    }
-  })
+  const latest = useRef<
+    (Pick<CommitOptions, 'flush' | 'onCommitted'> & { target: 'new' | 'current'; typedName: string | null }) | null
+  >(null)
 
   useEffect(
     () =>
@@ -109,6 +105,12 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
 
   const target = picked ?? (session.workspace().branch.startsWith('phone/') ? 'current' : 'new')
   const newBranch = typedName ?? suggestedName
+  useLayoutEffect(() => {
+    latest.current = { flush, onCommitted, target, typedName }
+    return () => {
+      latest.current = null
+    }
+  })
 
   /** 폰의 브라우저는 뒤로 보낸 페이지를 쉽게 버린다. 적던 메시지도 폰에 적어 둔다 */
   function writeMessage(text: string) {
@@ -258,6 +260,8 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       if (!saved || !latest.current) return
     }
     landed.current = commit
+    // 정리한 뒤에 다시 그리면 옮겨 간 브랜치에 맞춰 고른 것이 바뀌므로, 그 전에 본다
+    const chosen = latest.current
     let outdated: string[]
     try {
       outdated = await session.settle(drafts, next, foundLater)
@@ -278,8 +282,16 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
     // 깃허브는 256자가 넘는 PR 제목을 거절한다
     const title = commit.message.split('\n', 1)[0].trim().slice(0, 256)
     setMessage((text) => (isSent(text) ? '' : text))
-    setPicked(null)
-    setTypedName(null)
+    // 나중에 찾은 커밋이면, 남은 변경을 올리려고 적어 둔 새 브랜치 이름은 남긴다
+    const keepsName =
+      foundLater &&
+      chosen?.target === 'new' &&
+      chosen.typedName !== null &&
+      chosen.typedName.trim() !== branch &&
+      // 읽지 못하면 남은 것이 없는 것으로 보고 지운다. 커밋의 결과는 알려야 한다
+      (await session.drafts().catch(() => [])).length > 0
+    setPicked(keepsName ? 'new' : null)
+    if (!keepsName) setTypedName(null)
     suggestName()
     setOffer((last) => {
       if (branch === base) return null
@@ -287,7 +299,7 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
       const same = !isNew && last?.head === branch ? last : null
       return { repo, head: branch, base, title, url: same?.url, refused: same?.refused }
     })
-    finish({ kind: 'committed', branch })
+    finish({ kind: 'committed', branch, foundLater })
   }
 
   const commit = () =>
