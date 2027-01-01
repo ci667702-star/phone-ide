@@ -113,7 +113,6 @@ test('잠깐 다녀오면 브랜치를 읽지도 않는다', async () => {
 test.each([
   ['인터넷이 끊겼으면', () => gh.failWith(new NetworkError())],
   ['토큰이 만료됐으면', () => gh.failWith(new AuthError())],
-  ['브랜치가 없어졌으면', () => gh.moveBranch('me/apco', 'main', null)],
 ])('%s 아무 말 없이 둔다', async (_, breakIt) => {
   await opened()
   breakIt()
@@ -121,6 +120,14 @@ test.each([
   expect(reload).not.toHaveBeenCalled()
   expect(alerts()).toEqual([])
   await editorWith('class A {}\n')
+})
+
+// 합치고 지운 브랜치다. 다시 열면 다시 골라 달라고 알린다
+test('브랜치가 없어졌으면 다시 연다', async () => {
+  await opened()
+  gh.moveBranch('me/apco', 'main', null)
+  await comeBack()
+  expect(reload).toHaveBeenCalledTimes(1)
 })
 
 test('커밋 안 한 변경이 있으면 다시 열지 않는다', async () => {

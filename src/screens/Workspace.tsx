@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom'
 import { createAutosave, saveEverything } from '../editor/autosave'
 import { Editor } from '../editor/Editor'
 import { KeyBar } from '../editor/KeyBar'
-import { AuthError, type GitHub } from '../github/client'
+import { ApiError, AuthError, type GitHub } from '../github/client'
 import { reloadPage } from '../reload'
 import type { Draft, SavedWorkspace } from '../store/db'
 import type { DraftSession } from '../store/session'
@@ -339,7 +339,15 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
 
     if (await somethingToLose()) return
     const { repo, branch, tree } = session.workspace()
-    if ((await gh.loadTree(repo, branch)).headSha === tree.headSha) return
+    const moved = await gh.loadTree(repo, branch).then(
+      (now) => now.headSha !== tree.headSha,
+      (e) => {
+        // 404는 합치고 지운 브랜치다. 다시 열면 다시 골라 달라고 알린다
+        if (e instanceof ApiError && e.status === 404) return true
+        throw e
+      },
+    )
+    if (!moved) return
     // 새로고침이 취소되면 저장부터 다시 한다. 그사이에 잃을 것이 생겼으면 그만둔다
     const reloadIfNothingToLose = async () => {
       await saveEverything()
