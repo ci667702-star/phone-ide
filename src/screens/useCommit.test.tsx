@@ -94,6 +94,24 @@ test('지난 커밋을 확인하는 사이에 다른 작업 공간을 열었으�
   expect(settle).toHaveBeenCalledTimes(1)
 })
 
+test('켤 때 초안을 읽지 못해도 지난 커밋은 확인하고, 그때 고른 브랜치를 잊지 않는다', async () => {
+  const gh = createFakeGitHub({ 'me/apco': { main: { 'A.java': 'class A {}\n' } } })
+  const workspace = { repo: 'me/apco', branch: 'main', defaultBranch: 'main', tree: await gh.loadTree('me/apco', 'main') }
+  const next = { ...workspace, branch: 'feat/a' }
+  const session = sessionOn(workspace)
+  const drafts = await session.drafts()
+  session.sent = async () => [{ drafts, next, message: '고침', isNew: true }]
+  session.drafts = () => Promise.reject(new Error('읽지 못했다'))
+  const asked = vi.spyOn(gh, 'request')
+  const { result } = renderHook(() =>
+    useCommit({ gh, session, flush: async () => true, onCommitted: async () => {}, onAuthError: () => {} }),
+  )
+
+  await waitFor(() => expect(asked).toHaveBeenCalled())
+  await waitFor(() => expect(result.current.busy).toBeNull())
+  expect(result.current.newBranch).toBe('feat/a')
+})
+
 test('거절당한 커밋의 기록을 지우지 못해도 새로고침을 막지 않는다. 남은 기록은 다음에 또 확인할 뿐이다', async () => {
   const files = { 'A.java': 'class A {}\n' }
   const gh = createFakeGitHub({ 'me/apco': { main: files, 'feat/a': files } })

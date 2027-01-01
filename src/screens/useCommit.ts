@@ -160,13 +160,14 @@ export function useCommit({ gh, session, flush, onCommitted, onAuthError }: Comm
   async function checkEarlier() {
     const [newest] = await session.sent()
     if (!newest || !latest.current) return
-    if (newest.isNew) {
-      // 앞선 요청이 이제야 올라갈 수도 있다. 이름이 바뀌면 같은 변경이 두 브랜치에 올라간다
-      setPicked('new')
-      setTypedName(newest.next.branch)
-    } else if (newest.drafts.length > 0) {
-      // 초안이 없으면 그 뒤에 브랜치를 새로 읽은 것이다. 보낸 적 없는 새 일에 지금 브랜치를 골라 두지 않는다
-      setPicked('current')
+    // 읽지 못하면 남아 있는 것으로 본다. 고른 것을 잊는 쪽이 두 브랜치에 올리기 쉽고, 확인은 그래도 해야 한다
+    const left = await session.drafts().catch(() => newest.drafts)
+    if (!latest.current) return
+    // 보낸 파일의 변경이 남아 있을 때만 그때 고른 것으로 되돌린다. 없으면 보낸 적 없는 새 일이다
+    if (newest.drafts.some(({ path }) => left.some((draft) => draft.path === path))) {
+      // 앞선 요청이 이제야 올라갈 수도 있다. 브랜치가 바뀌면 같은 변경이 두 브랜치에 올라간다
+      setPicked(newest.isNew ? 'new' : 'current')
+      if (newest.isNew) setTypedName(newest.next.branch)
     }
     await run('check', async () => {
       const found = await findLanded()

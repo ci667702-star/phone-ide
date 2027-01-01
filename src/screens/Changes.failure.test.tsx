@@ -534,6 +534,28 @@ describe('답을 받지 못한 커밋', () => {
     expect(toNew().checked).toBe(true)
   })
 
+  /** 보낸 A.java를 손으로 되돌리고, 다른 파일에 새 글을 쓴 뒤에 앱을 껐다 켠다. 브랜치는 그대로다 */
+  async function restartAfterOtherWork(branch: string) {
+    await loseRequest(branch)
+    await discard('A.java')
+    await screen.findByText('고친 파일이 없어요')
+    await closeChanges()
+    await tap('파일 목록')
+    await tap(/B\.java/)
+    type(await editorWith('class B {}\n'), '// 새 일\n')
+    leavePage()
+    await waitFor(async () => expect(await drafts('main')).toHaveLength(1))
+    restartApp()
+    await openChanges('변경 1')
+    await waitFor(() => expect(commitButton().disabled).toBe(false))
+  }
+
+  test.each(['main', 'feat/a'])('%s에 보낸 파일에 남은 변경이 없으면, 새 일에 그 브랜치를 골라 두지 않는다', async (branch) => {
+    await restartAfterOtherWork(branch)
+    expect(toNew().checked).toBe(true)
+    expect(newBranch().value).toMatch(/^phone\//)
+  })
+
   test('이름을 바꿔 새로 보낸 것도 답을 받지 못했으면, 앱을 껐다 켜도 나중 이름이 남아 있다', async () => {
     await loseRequest()
     await fill(newBranch(), 'feat/b')
