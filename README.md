@@ -26,6 +26,10 @@ npm run dev
 ```js
 fakeGitHub.failWith(new fakeGitHubErrors.NetworkError())
 fakeGitHub.failWith(null)
+// 다음 커밋은 올라가지만 답은 받지 못해요
+fakeGitHub.loseNextAnswer(new fakeGitHubErrors.NetworkError())
+// 화면을 그리다가 오류가 나요
+crashDrawing()
 ```
 
 테스트는 `npm test`예요.
