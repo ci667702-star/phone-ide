@@ -9,6 +9,8 @@ import type { Commit } from './useCommit'
 
 const MAX_UNFOLDED = 200
 const MAX_ROWS = 1000
+/** 파일 목록에서도 알린다 */
+export const CHECKING = '지난 커밋이 올라갔는지 확인하는 중이에요'
 
 /** 변경 화면을 여는 버튼. 볼 것이 없으면 나오지 않는다 */
 export function ChangesButton({ count, commit, onClick }: { count: number; commit: Commit; onClick(): void }) {
@@ -259,7 +261,7 @@ function CommitForm({ branch, hasChanges, commit }: { branch: string; hasChanges
       <div role="status" tabIndex={-1} ref={status}>
         {busy === 'commit' && <p>올리는 중이에요</p>}
         {busy === 'pr' && <p>PR을 만드는 중이에요</p>}
-        {busy === 'check' && <p>지난 커밋이 올라갔는지 확인하는 중이에요</p>}
+        {busy === 'check' && <p>{CHECKING}</p>}
         {!busy && outcome?.kind === 'committed' && (
           <p>
             {/* 나중에 찾은 커밋에는 그 뒤에 쓴 것이 없다. 이번에 커밋한 것처럼 보이면 안 된다 */}

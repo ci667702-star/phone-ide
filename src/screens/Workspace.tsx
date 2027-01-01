@@ -9,7 +9,7 @@ import { reloadPage } from '../reload'
 import type { Draft, SavedWorkspace } from '../store/db'
 import type { DraftSession } from '../store/session'
 import { newPathError, rememberOpenFile } from '../store/workspace'
-import { Changes, ChangesButton } from './Changes'
+import { Changes, ChangesButton, CHECKING } from './Changes'
 import { FileList, fileName, Unsynced } from './FileList'
 import { errorText, Notice } from './Notice'
 import { useAfterBreak } from './useAfterBreak'
@@ -409,6 +409,8 @@ export function Workspace({ gh, session, initialPath, hidden, onAuthError, onCha
             onClose={closeList}
           >
             {loading}
+            {/* 그동안 레포 바꾸기가 꺼져 있는 까닭이다 */}
+            {commit.busy === 'check' && <p role="status">{CHECKING}</p>}
             {failure ? (
               <Notice
                 text={failure.text}

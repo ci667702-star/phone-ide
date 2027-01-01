@@ -787,6 +787,8 @@ describe('답을 받지 못한 커밋', () => {
     await closeChanges()
     await tap('파일 목록')
     expect(button('레포 바꾸기')!.disabled).toBe(true)
+    // 걸린 연결에서는 몇 분이 걸릴 수 있어, 왜 꺼져 있는지 알린다
+    expect(screen.getByText(CHECKING).getAttribute('role')).toBe('status')
     await tap(/B\.java/)
     await editorWith('class B {}\n')
 
@@ -796,6 +798,9 @@ describe('답을 받지 못한 커밋', () => {
     expect(screen.queryByText(CHECKING)).toBeNull()
     expect(message().value).toBe('다음 커밋')
     expect(await drafts('feat/a')).toEqual([[editedA.text, `${editedA.text}// 확인하는 동안`]])
+    await closeChanges()
+    await tap('파일 목록')
+    expect(screen.queryByText(CHECKING)).toBeNull()
   })
 
   test.each([
